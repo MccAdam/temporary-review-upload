@@ -1,0 +1,5 @@
+﻿font_family,status,font_file,font_sha256,note
+Consolas,loaded,C:\Windows\Fonts\consola.ttf,cf00b507b3286870cc5064ebd0633c303f70b491a4af25eec2d32df413db0179,Exact regular-font file selected; no fallback substitution.
+Cascadia Mono,not_found,,,No exact regular-font filename match was found in standard Windows font folders.
+Lucida Console,loaded,C:\Windows\Fonts\lucon.ttf,2ca2cfde263fa420e8d39420f075ee9ac80bc0794272c53ac4571a88f8a075a6,Exact regular-font file selected; no fallback substitution.
+Courier New,loaded,C:\Windows\Fonts\cour.ttf,e4a66a0259718d0c8f4b6e14319b4803ced45afbddf3abba8b8c3e2006856206,Exact regular-font file selected; no fallback substitution.
