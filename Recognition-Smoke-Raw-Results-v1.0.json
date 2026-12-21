@@ -1,0 +1,112 @@
+[
+  {
+    "image_id": "AISB-CF-001__consolas__px18__direct_grayscale",
+    "paddle_result": {
+      "res": {
+        "input_path": "C:\\Tools\\OCR\\Benchmark\\AI-Security-Engineering-OCR-Benchmark-v1\\samples\\development\\confusable-character-v1.1\\images\\AISB-CF-001__consolas__px18__direct_grayscale.png",
+        "page_index": null,
+        "rec_text": "0",
+        "rec_score": 0.9891464710235596
+      }
+    }
+  },
+  {
+    "image_id": "AISB-CF-002__consolas__px18__direct_grayscale",
+    "paddle_result": {
+      "res": {
+        "input_path": "C:\\Tools\\OCR\\Benchmark\\AI-Security-Engineering-OCR-Benchmark-v1\\samples\\development\\confusable-character-v1.1\\images\\AISB-CF-002__consolas__px18__direct_grayscale.png",
+        "page_index": null,
+        "rec_text": "0",
+        "rec_score": 0.9622024297714233
+      }
+    }
+  },
+  {
+    "image_id": "AISB-CF-007__consolas__px18__direct_binary_threshold",
+    "paddle_result": {
+      "res": {
+        "input_path": "C:\\Tools\\OCR\\Benchmark\\AI-Security-Engineering-OCR-Benchmark-v1\\samples\\development\\confusable-character-v1.1\\images\\AISB-CF-007__consolas__px18__direct_binary_threshold.png",
+        "page_index": null,
+        "rec_text": "。",
+        "rec_score": 0.5899367332458496
+      }
+    }
+  },
+  {
+    "image_id": "AISB-CF-008__consolas__px18__direct_binary_threshold",
+    "paddle_result": {
+      "res": {
+        "input_path": "C:\\Tools\\OCR\\Benchmark\\AI-Security-Engineering-OCR-Benchmark-v1\\samples\\development\\confusable-character-v1.1\\images\\AISB-CF-008__consolas__px18__direct_binary_threshold.png",
+        "page_index": null,
+        "rec_text": "",
+        "rec_score": 0.0
+      }
+    }
+  },
+  {
+    "image_id": "AISB-CF-013__courier_new__px26__direct_grayscale",
+    "paddle_result": {
+      "res": {
+        "input_path": "C:\\Tools\\OCR\\Benchmark\\AI-Security-Engineering-OCR-Benchmark-v1\\samples\\development\\confusable-character-v1.1\\images\\AISB-CF-013__courier_new__px26__direct_grayscale.png",
+        "page_index": null,
+        "rec_text": "I1111 I11111",
+        "rec_score": 0.932640016078949
+      }
+    }
+  },
+  {
+    "image_id": "AISB-CF-014__lucida_console__px26__direct_binary_threshold",
+    "paddle_result": {
+      "res": {
+        "input_path": "C:\\Tools\\OCR\\Benchmark\\AI-Security-Engineering-OCR-Benchmark-v1\\samples\\development\\confusable-character-v1.1\\images\\AISB-CF-014__lucida_console__px26__direct_binary_threshold.png",
+        "page_index": null,
+        "rec_text": "|エ|エ|| |エ|エ|",
+        "rec_score": 0.7280657291412354
+      }
+    }
+  },
+  {
+    "image_id": "AISB-CF-018__consolas__px26__supersampled_2x_lanczos",
+    "paddle_result": {
+      "res": {
+        "input_path": "C:\\Tools\\OCR\\Benchmark\\AI-Security-Engineering-OCR-Benchmark-v1\\samples\\development\\confusable-character-v1.1\\images\\AISB-CF-018__consolas__px26__supersampled_2x_lanczos.png",
+        "page_index": null,
+        "rec_text": "$match = [regex]::Match('trace_id=011I|Aa', $pattern)",
+        "rec_score": 0.9665281772613525
+      }
+    }
+  },
+  {
+    "image_id": "AISB-CF-019__courier_new__px18__direct_grayscale",
+    "paddle_result": {
+      "res": {
+        "input_path": "C:\\Tools\\OCR\\Benchmark\\AI-Security-Engineering-OCR-Benchmark-v1\\samples\\development\\confusable-character-v1.1\\images\\AISB-CF-019__courier_new__px18__direct_grayscale.png",
+        "page_index": null,
+        "rec_text": "SinputText = 'read writetexecute' -replace '\\st','",
+        "rec_score": 0.9607040882110596
+      }
+    }
+  },
+  {
+    "image_id": "AISB-CF-021__lucida_console__px34__supersampled_2x_lanczos",
+    "paddle_result": {
+      "res": {
+        "input_path": "C:\\Tools\\OCR\\Benchmark\\AI-Security-Engineering-OCR-Benchmark-v1\\samples\\development\\confusable-character-v1.1\\images\\AISB-CF-021__lucida_console__px34__supersampled_2x_lanczos.png",
+        "page_index": null,
+        "rec_text": "'read write'",
+        "rec_score": 0.996563732624054
+      }
+    }
+  },
+  {
+    "image_id": "AISB-CF-023__consolas__px34__direct_binary_threshold",
+    "paddle_result": {
+      "res": {
+        "input_path": "C:\\Tools\\OCR\\Benchmark\\AI-Security-Engineering-OCR-Benchmark-v1\\samples\\development\\confusable-character-v1.1\\images\\AISB-CF-023__consolas__px34__direct_binary_threshold.png",
+        "page_index": null,
+        "rec_text": "!\"#$%&'()*+,-/:;<=>?@[\\]^_^{|}~",
+        "rec_score": 0.8760235905647278
+      }
+    }
+  }
+]
