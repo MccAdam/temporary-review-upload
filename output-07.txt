@@ -1,0 +1,4073 @@
+# Corrected Increment 3 extraction plan
+
+**Session ID:** ses_d36003945ffeAS7mVZf5l11jl4
+**Created:** 12/30/2026, 9:48:32 PM
+**Updated:** 12/30/2026, 9:49:44 PM
+
+---
+
+## User
+
+# Increment 3 — Restore the complete implementation plan
+
+Revise your latest Increment 3 plan. Its numerical and XML-structure corrections are right, but it omitted important implementation, permissions, input-fixture, and snapshot details.
+
+**Remain in Plan mode. Do not implement anything.**
+
+Return the entire corrected plan, not just a list of amendments.
+
+## 1. Exact implementation scope: three files
+
+The implementation scope is exactly:
+
+1. `src/onenote_com_server.ts`
+2. `src/onenote_extraction.ts` — new module
+3. `tests/extraction_test.ts` — new test file
+
+Do not create or modify any other implementation files.
+
+## 2. Exact module migration
+
+The current extraction implementation is enclosed in the `structuredExtraction` IIFE in `src/onenote_com_server.ts`.
+
+Move the complete implementation inside that IIFE into `src/onenote_extraction.ts`, including:
+
+- XML constants and name/kind mappings.
+- XML parsing and decoding helpers.
+- Tree traversal, text rendering, and role-assignment helpers.
+- `extractPage`.
+- `sourceLedger`.
+- `auditPage`.
+- `adaptPageContent`.
+- All supporting constants and helper declarations.
+
+Preserve the existing function bodies and behavior. Do not remove helpers merely because they appear unused.
+
+The new module must import:
+
+```ts
+import { onenoteValidIdentity } from "./onenote_identity.ts";
+```
+
+The module boundary must be:
+
+- Export **only** `adaptPageContent`.
+- Keep `auditPage`, `extractPage`, and all supporting functions private.
+- Keep `auditPage` called internally by `extractPage`.
+- Do not export `auditPage` for testing.
+- Do not import the MCP server, COM, PowerShell, or snapshot implementation.
+- Do not introduce filesystem, network, environment, or subprocess access.
+
+After the move, remove the old IIFE from `onenote_com_server.ts`.
+
+Update the existing identity import in the server as necessary: `onenoteResolveIdentity` remains there, while `onenoteValidIdentity` is imported by the new extraction module.
+
+Replace the existing call:
+
+```ts
+structuredExtraction.adaptPageContent(result, identity)
+```
+
+with:
+
+```ts
+adaptPageContent(result, identity)
+```
+
+Keep `extractOnenotePage` in `onenote_com_server.ts`. It remains responsible for identity resolution, OneNote content retrieval, adaptation, extraction-record preparation, snapshot management, and response construction.
+
+## 3. Preserve the extraction snapshot implementation
+
+Do not move or modify the extraction snapshot implementation.
+
+In particular, preserve:
+
+- `EXTRACTION_LIFETIME_MS = 120 * 60 * 1000`.
+- The existing active extraction snapshot.
+- Expiry timer and clearing behavior.
+- Extraction-record serialization and chunking.
+- Snapshot creation and retrieval behavior.
+
+The 120-minute lifetime must remain unchanged.
+
+Also preserve the server's existing `import.meta.main` guard and import-safety behavior.
+
+## 4. Correct synthetic XML fixture
+
+Use the exact eight-element structure below:
+
+```text
+Page
+├─ Title
+│  └─ OE
+│     └─ T  (title TextRun)
+└─ Outline
+   └─ OEChildren
+      └─ OE
+         └─ T  (body TextRun)
+```
+
+The eight XML element nodes are:
+
+1. Page
+2. Title
+3. OE inside Title
+4. T inside that OE
+5. Outline
+6. OEChildren
+7. OE inside Outline
+8. T inside that OE
+
+The `KINDS` mapping maps XML local name `T` to semantic kind `TextRun`. This changes the semantic kind only; it does not add an element or an additional node.
+
+Therefore:
+
+```ts
+sourceElementCount === 8
+representedElementCount === 8
+```
+
+There are exactly two semantic TextRun nodes:
+
+- One with role `title`.
+- One with role `body`.
+
+Only the body TextRun belongs in `page.nativeTextRuns`.
+
+## 5. Correct source-name distribution
+
+The distribution function creates keys using the XML namespace URI and the original XML local name:
+
+```ts
+"{" + n.namespaceUri + "}" + n.localName
+```
+
+The required key for both `<one:T>` elements is:
+
+```ts
+"{http://schemas.microsoft.com/office/onenote/2013/onenote}T"
+```
+
+The assertion must be:
+
+```ts
+sourceNameDistribution[
+    "{http://schemas.microsoft.com/office/onenote/2013/onenote}T"
+] === 2
+```
+
+Do not substitute `TextRun` for the XML local name `T`.
+
+The represented name distribution must agree with the source name distribution.
+
+## 6. Adapter input fixture
+
+Tests must exercise the real `adaptPageContent` input contract.
+
+Use a valid synthetic notebook identity following the structure in `tests/identity_test.ts`, including:
+
+- Synthetic page ID.
+- Synthetic section ID and name.
+- Synthetic notebook ID and name.
+- `containerType: "Notebook"`.
+- `isUnfiled: false`.
+- Valid section-to-notebook ancestry.
+
+Use a successful synthetic page-content result containing:
+
+```ts
+{
+    success: true,
+    pageId: PAGE_ID,
+    pageTitle: "Synthetic Page",
+    xmlSchema: "xs2013",
+    pageInfo: "piBasic",
+    rawXmlIncluded: true,
+    xmlLengthChars: PAGE_XML.length,
+    rawXml: PAGE_XML,
+}
+```
+
+Wrap it in the production MCP response envelope:
+
+```ts
+{
+    content: [
+        {
+            type: "text",
+            text: JSON.stringify(pageContentResult),
+        },
+    ],
+    isError: false,
+}
+```
+
+Use synthetic XML and identity data only. No notebook data, OneNote process, COM, or PowerShell.
+
+## 7. Exact test expectations
+
+Add two tests in `tests/extraction_test.ts`.
+
+Both tests must import only `adaptPageContent` from the new module. They must obtain audit information through the adapter result.
+
+### Test 1 — Structure, element counts, and audit
+
+Assert:
+
+- Adapter result state is `complete`.
+- Audit status is `pass`.
+- `sourceElementCount === 8`.
+- `representedElementCount === 8`.
+- Source-name distribution has the correct expanded-name key for `T`, with count `2`.
+- Represented and source name distributions agree.
+- Exactly two TextRun nodes are represented, with roles `title` and `body`.
+
+### Test 2 — Native text and paragraph behavior
+
+Assert:
+
+```ts
+nativeBodyTCount === 1
+extractedTextRunCount === 1
+page.nativeTextRuns.length === 1
+```
+
+Also assert:
+
+- The title TextRun is excluded from `page.nativeTextRuns`.
+- The title TextRun is excluded from paragraphs.
+- Exactly one body paragraph is produced.
+- Its `orphan` value is `false`.
+- Its `readableText` is `"Body"`.
+- The body TextRun's `readableText` is `"Body"`.
+- `nativeTextChars === 4`.
+
+The title TextRun remains represented in the extracted tree. Do not remove it to make the counts pass.
+
+Keep `auditPage` private. Do not add a direct audit import or a second exported API.
+
+## 8. OpenCode permission prerequisite
+
+The existing `opencode.json` uses `permissions` and `policies` arrays of `{effect, action, resource}` objects.
+
+The following additions are required in the existing `permissions` array:
+
+```json
+{
+  "effect": "allow",
+  "action": "read",
+  "resource": "src/onenote_extraction.ts"
+},
+{
+  "effect": "allow",
+  "action": "edit",
+  "resource": "src/onenote_extraction.ts"
+},
+{
+  "effect": "allow",
+  "action": "edit",
+  "resource": "tests/extraction_test.ts"
+}
+```
+
+The equivalent additions to the existing `policies` array are:
+
+```json
+{
+  "effect": "allow",
+  "action": "tool.use",
+  "resource": "read:src/onenote_extraction.ts"
+},
+{
+  "effect": "allow",
+  "action": "tool.use",
+  "resource": "edit:src/onenote_extraction.ts"
+},
+{
+  "effect": "allow",
+  "action": "tool.use",
+  "resource": "edit:tests/extraction_test.ts"
+}
+```
+
+These are manual permission additions, not implementation-file changes.
+
+Do not edit `opencode.json` yourself.
+
+Do not change:
+
+- Global default-deny permission.
+- Global `tool.use` deny policy.
+- `external_directory` denial.
+- Any existing permission or policy.
+- Existing shell approval behavior.
+
+Do not add a redundant read rule for `tests/extraction_test.ts`; existing `read:tests/**` already covers it.
+
+Do not add broad permissions.
+
+## 9. Validation
+
+The user will run validation manually after reviewing the implementation.
+
+Use the unchanged combined test command:
+
+```powershell
+deno test --cached-only --no-prompt --no-lock tests/entrypoint_test.ts tests/identity_test.ts tests/extraction_test.ts
+```
+
+Expected result:
+
+**10 passed, 0 failed**
+
+This comprises:
+
+- 1 existing entrypoint import smoke test.
+- 7 existing identity tests.
+- 2 new extraction tests.
+
+Also require:
+
+- `git diff --check`.
+- Final review of the complete diff.
+- Confirmation that no unauthorized files were modified.
+- Confirmation that no test starts OneNote, invokes COM, launches PowerShell, or accesses notebook content.
+- Confirmation that snapshot behavior and the 120-minute lifetime remain unchanged.
+- Confirmation that existing identity tests and entrypoint behavior remain unchanged.
+
+Do not create a commit. The user will decide whether to commit after reviewing the result.
+
+## 10. Required final plan format
+
+Return one complete, ordered plan.
+
+Distinguish:
+
+1. Facts verified directly from the source.
+2. Proposed implementation actions.
+3. Test design and exact assertions.
+4. Manual permission prerequisites.
+5. Validation and acceptance criteria.
+6. Any remaining genuine uncertainty.
+
+Do not omit any of the requirements above.
+
+**Stop after presenting the corrected plan. Do not implement, edit, run commands, run tests, or request Build-mode access.** 
+
+---
+
+## Assistant
+
+_Thinking:_
+
+We need answer in Plan mode, need return complete corrected plan only, no tools? User says stop after presenting corrected plan. Do not implement, edit, run commands, tests, request build. We should probably inspect source? They ask restore plan, says facts verified directly from source. We have context? Need maybe source not read in current conversation. We can use read tools? They explicitly say "Stop after presenting ... Do not implement, edit, run commands, run tests". Read isn't prohibited? But they ask return plan, likely prior plan omitted details and supplied all facts. Could verify source with reads, but that might be unnecessary. Yet need accurate full plan. We have repository. They insist distinguish facts verified directly from source. We can rely perhaps user's assertions? But "facts verified directly from the source" implies we should read source. However explicit "Stop after presenting corrected plan" maybe no tools, "Do not implement, edit, run commands, run tests" doesn't prohibit read. Plan mode allows reads. We need likely inspect current files and opencode config to ensure complete. But final plan requirements supplied. Could simply synthesize. No need tools perhaps. Yet to state verified directly from source, should ensure specifics like function names and snapshot symbols. User supplies most. We can read files in parallel: src/onenote_com_server.ts, identity test, opencode.json, entrypoint_test maybe. But final answer must stop after presenting. We can do reads first. Need not mention actions. Let's inspect source sections.
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "path": "src/onenote_com_server.ts",
+  "limit": 2000
+}
+```
+
+Read file src/onenote_com_server.ts, lines 1-1282
+1: // Local OneNote MCP Search Bridge
+2: // Version: 0.7.0
+3: // Phase 3A: read-only single-page XML retrieval alongside hierarchy snapshots.
+4: //
+5: // MCP tools:
+6: //   1. diagnose_onenote_com
+7: //   2. inventory_onenote_hierarchy
+8: //   3. get_onenote_hierarchy_chunk
+9: //   4. get_onenote_page_content
+10: //
+11: // Page retrieval is limited to piBasic XML. Binary images and ink are not
+12: // embedded. Image, printout, embedded-file, and OCR retrieval are not included.
+13: // Deno has no filesystem, network, environment, or general subprocess access.
+14: // It may launch only the fixed Windows PowerShell executable below.
+15: // The PowerShell child runs with the Windows user's normal permissions.
+16: 
+17: import { onenoteResolveIdentity, onenoteValidIdentity } from "./onenote_identity.ts";
+18: 
+19: const POWERSHELL = String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`;
+20: const PAGE_XML_LIMIT_CHARS = 1_000_000;
+21: const PAGE_ID_PATTERN = /^\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}(?:\{[0-9a-fA-F]+\}\{[0-9a-fA-F]+\})?$/;
+22: 
+23: // -----------------------------------------------------------------------------
+24: // PowerShell script 1: basic notebook COM diagnostic (preserved).
+25: // -----------------------------------------------------------------------------
+26: 
+27: const DIAGNOSTIC_SCRIPT = String.raw`
+28: $ErrorActionPreference = 'Stop'
+29: [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+30: $app = $null
+31: $result = $null
+32: 
+33: function Get-DiagnosticError($record) {
+34:     $exception = $record.Exception
+35:     while ($null -ne $exception.InnerException) {
+36:         $exception = $exception.InnerException
+37:     }
+38:     return @{
+39:         description = $exception.Message
+40:         hresult = ('0x{0:X8}' -f $exception.HResult)
+41:     }
+42: }
+43: 
+44: try {
+45:     $app = New-Object -ComObject 'OneNote.Application'
+46:     $xml = $null
+47:     [void]$app.GetHierarchy('', 2, [ref]$xml)
+48: 
+49:     if ([string]::IsNullOrWhiteSpace($xml)) {
+50:         throw 'GetHierarchy returned no XML.'
+51:     }
+52: 
+53:     $document = New-Object System.Xml.XmlDocument
+54:     $document.XmlResolver = $null
+55:     $document.LoadXml($xml)
+56: 
+57:     $names = @(
+58:         $document.GetElementsByTagName('*') |
+59:             Where-Object { $_.LocalName -eq 'Notebook' } |
+60:             ForEach-Object { $_.GetAttribute('name') }
+61:     )
+62: 
+63:     $result = @{
+64:         success = $true
+65:         notebookCount = $names.Count
+66:         notebookNames = $names
+67:     }
+68: }
+69: catch {
+70:     $result = @{
+71:         success = $false
+72:         notebookCount = $null
+73:         notebookNames = @()
+74:         error = (Get-DiagnosticError $_)
+75:     }
+76: }
+77: finally {
+78:     if ($null -ne $app) {
+79:         try {
+80:             [void][System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($app)
+81:         }
+82:         catch {
+83:             $result = @{
+84:                 success = $false
+85:                 notebookCount = $null
+86:                 notebookNames = @()
+87:                 error = (Get-DiagnosticError $_)
+88:             }
+89:         }
+90:         $app = $null
+91:     }
+92: }
+93: 
+94: [Console]::Out.Write((ConvertTo-Json -InputObject $result -Depth 5 -Compress))
+95: `;
+96: 
+97: // -----------------------------------------------------------------------------
+98: // PowerShell script 2: dual-scope hierarchy inventory.
+99: // hsSections (3) captures all sections, including empty sections.
+100: // hsPages (4) captures pages and their hierarchy.
+101: // The two snapshots are merged later by (type, ID) and compared.
+102: // -----------------------------------------------------------------------------
+103: 
+104: const INVENTORY_SCRIPT = String.raw`
+105: $ErrorActionPreference = 'Stop'
+106: [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+107: 
+108: $app = $null
+109: $result = $null
+110: $captureStartedAtUtc = [DateTime]::UtcNow.ToString('o')
+111: 
+112: function Get-DiagnosticError($record) {
+113:     $exception = $record.Exception
+114:     while ($null -ne $exception.InnerException) {
+115:         $exception = $exception.InnerException
+116:     }
+117:     return @{
+118:         description = $exception.Message
+119:         hresult = ('0x{0:X8}' -f $exception.HResult)
+120:     }
+121: }
+122: 
+123: function Get-XmlAttributeValue {
+124:     param(
+125:         [System.Xml.XmlElement]$Element,
+126:         [string]$AttributeName
+127:     )
+128: 
+129:     if ($Element.HasAttribute($AttributeName)) {
+130:         $value = $Element.GetAttribute($AttributeName)
+131:         if ($value.Length -gt 0) { return $value }
+132:     }
+133:     return $null
+134: }
+135: 
+136: function Add-UnknownNodeType {
+137:     param(
+138:         [hashtable]$Counts,
+139:         [string]$Name
+140:     )
+141: 
+142:     if ($Counts.ContainsKey($Name)) {
+143:         $Counts[$Name] = [int]$Counts[$Name] + 1
+144:     }
+145:     else {
+146:         $Counts[$Name] = 1
+147:     }
+148: }
+149: 
+150: function Visit-HierarchyElement {
+151:     param(
+152:         [System.Xml.XmlElement]$Element,
+153:         [string]$ScopeName,
+154:         [AllowNull()][string]$ParentType,
+155:         [AllowNull()][string]$ParentId,
+156:         [AllowNull()][string]$ParentName,
+157:         [AllowNull()][string]$NotebookId,
+158:         [AllowNull()][string]$NotebookName,
+159:         [System.Collections.Generic.List[object]]$NodeList,
+160:         [hashtable]$UnknownCounts,
+161:         [hashtable]$Counters
+162:     )
+163: 
+164:     $nodeType = $Element.LocalName
+165:     $recognizedTypes = @(
+166:         'Notebook',
+167:         'SectionGroup',
+168:         'Section',
+169:         'Page',
+170:         'UnfiledNotes',
+171:         'OpenSections'
+172:     )
+173: 
+174:     $nextParentType = $ParentType
+175:     $nextParentId = $ParentId
+176:     $nextParentName = $ParentName
+177:     $nextNotebookId = $NotebookId
+178:     $nextNotebookName = $NotebookName
+179: 
+180:     if ($recognizedTypes -contains $nodeType) {
+181:         $nodeId = Get-XmlAttributeValue -Element $Element -AttributeName 'ID'
+182:         $isSpecialContainer = $nodeType -in @('UnfiledNotes', 'OpenSections')
+183: 
+184:         if ($isSpecialContainer) {
+185:             $nodeName = $null
+186:             if ($nodeType -eq 'UnfiledNotes') {
+187:                 $displayName = 'Unfiled Notes'
+188:             }
+189:             else {
+190:                 $displayName = 'Open Sections'
+191:             }
+192:         }
+193:         else {
+194:             $nodeName = Get-XmlAttributeValue -Element $Element -AttributeName 'name'
+195:             $displayName = $nodeName
+196:         }
+197: 
+198:         $lastModifiedTime = Get-XmlAttributeValue -Element $Element -AttributeName 'lastModifiedTime'
+199:         $dateTime = Get-XmlAttributeValue -Element $Element -AttributeName 'dateTime'
+200:         $pageLevel = Get-XmlAttributeValue -Element $Element -AttributeName 'pageLevel'
+201:         $isSubPage = Get-XmlAttributeValue -Element $Element -AttributeName 'isSubPage'
+202:         $areAllPagesAvailable = Get-XmlAttributeValue -Element $Element -AttributeName 'areAllPagesAvailable'
+203:         $encrypted = Get-XmlAttributeValue -Element $Element -AttributeName 'encrypted'
+204:         $locked = Get-XmlAttributeValue -Element $Element -AttributeName 'locked'
+205:         $readOnly = Get-XmlAttributeValue -Element $Element -AttributeName 'readOnly'
+206:         $isDeletedPages = Get-XmlAttributeValue -Element $Element -AttributeName 'isDeletedPages'
+207: 
+208:         if ($nodeType -eq 'Notebook') {
+209:             $nextNotebookId = $nodeId
+210:             $nextNotebookName = $nodeName
+211:         }
+212: 
+213:         if ([string]::IsNullOrWhiteSpace([string]$nodeId)) {
+214:             $Counters.MissingId = [int]$Counters.MissingId + 1
+215:         }
+216: 
+217:         # The OneNote 2013 hierarchy schema defines no name attribute for
+218:         # UnfiledNotes or OpenSections. They are not missing-name defects.
+219:         if (!$isSpecialContainer -and [string]::IsNullOrWhiteSpace([string]$nodeName)) {
+220:             $Counters.MissingName = [int]$Counters.MissingName + 1
+221:         }
+222: 
+223:         $node = [PSCustomObject][ordered]@{
+224:             type = $nodeType
+225:             id = $nodeId
+226:             name = $nodeName
+227:             displayName = $displayName
+228:             isSpecialContainer = [bool]$isSpecialContainer
+229:             parentId = $ParentId
+230:             parentType = $ParentType
+231:             parentName = $ParentName
+232:             notebookId = $nextNotebookId
+233:             notebookName = $nextNotebookName
+234:             lastModifiedTime = $lastModifiedTime
+235:             dateTime = $dateTime
+236:             pageLevel = $pageLevel
+237:             isSubPage = $isSubPage
+238:             areAllPagesAvailable = $areAllPagesAvailable
+239:             encrypted = $encrypted
+240:             locked = $locked
+241:             readOnly = $readOnly
+242:             isDeletedPages = $isDeletedPages
+243:             sourceScope = $ScopeName
+244:         }
+245: 
+246:         [void]$NodeList.Add($node)
+247:         $Counters.Total = [int]$Counters.Total + 1
+248: 
+249:         $nextParentType = $nodeType
+250:         $nextParentId = $nodeId
+251:         $nextParentName = $displayName
+252: 
+253:         # A Page is a leaf in the hierarchy returned by GetHierarchy.
+254:         # Do not traverse page-content structures such as Title, Outline,
+255:         # Image, InsertedFile, Meta, or other page objects.
+256:         if ($nodeType -eq 'Page') {
+257:             return
+258:         }
+259:     }
+260:     else {
+261:         Add-UnknownNodeType -Counts $UnknownCounts -Name $nodeType
+262:         # Preserve the last recognized parent while inspecting an unknown
+263:         # wrapper, so that any recognized descendants retain their ancestry.
+264:     }
+265: 
+266:     foreach ($child in $Element.ChildNodes) {
+267:         if ($child -is [System.Xml.XmlElement]) {
+268:             Visit-HierarchyElement -Element $child -ScopeName $ScopeName -ParentType $nextParentType -ParentId $nextParentId -ParentName $nextParentName -NotebookId $nextNotebookId -NotebookName $nextNotebookName -NodeList $NodeList -UnknownCounts $UnknownCounts -Counters $Counters
+269:         }
+270:     }
+271: }
+272: 
+273: function Read-HierarchyScope {
+274:     param(
+275:         [string]$Xml,
+276:         [string]$ScopeName
+277:     )
+278: 
+279:     if ([string]::IsNullOrWhiteSpace($Xml)) {
+280:         throw "$ScopeName GetHierarchy returned empty XML."
+281:     }
+282: 
+283:     $document = New-Object System.Xml.XmlDocument
+284:     $document.XmlResolver = $null
+285:     $document.LoadXml($Xml)
+286: 
+287:     $root = $document.DocumentElement
+288:     if ($null -eq $root) {
+289:         throw "$ScopeName hierarchy XML has no document element."
+290:     }
+291: 
+292:     $nodeList = [System.Collections.Generic.List[object]]::new()
+293:     $unknownCounts = @{}
+294:     $counters = @{
+295:         MissingId = 0
+296:         MissingName = 0
+297:         Total = 0
+298:     }
+299: 
+300:     foreach ($element in $root.ChildNodes) {
+301:         if ($element -is [System.Xml.XmlElement]) {
+302:             Visit-HierarchyElement -Element $element -ScopeName $ScopeName -ParentType 'Root' -ParentId $null -ParentName $null -NotebookId $null -NotebookName $null -NodeList $nodeList -UnknownCounts $unknownCounts -Counters $counters
+303:         }
+304:     }
+305: 
+306:     $unknownArray = @(
+307:         foreach ($key in @($unknownCounts.Keys | Sort-Object)) {
+308:             [PSCustomObject]@{
+309:                 name = [string]$key
+310:                 count = [int]$unknownCounts[$key]
+311:             }
+312:         }
+313:     )
+314: 
+315:     return [PSCustomObject][ordered]@{
+316:         scopeName = $ScopeName
+317:         nodes = @($nodeList.ToArray())
+318:         unknownNodeTypes = $unknownArray
+319:         missingIdCount = [int]$counters.MissingId
+320:         missingNameCount = [int]$counters.MissingName
+321:         totalNodeCount = [int]$counters.Total
+322:     }
+323: }
+324: 
+325: try {
+326:     $app = New-Object -ComObject 'OneNote.Application'
+327: 
+328:     # HierarchyScope.hsSections = 3: all sections, including those in
+329:     # section groups and subsection groups. This helps identify empty sections.
+330:     $sectionsXml = $null
+331:     [void]$app.GetHierarchy('', 3, [ref]$sectionsXml)
+332: 
+333:     # HierarchyScope.hsPages = 4: all pages below root, including pages in
+334:     # section groups and subsection groups.
+335:     $pagesXml = $null
+336:     [void]$app.GetHierarchy('', 4, [ref]$pagesXml)
+337: 
+338:     $sectionsResult = Read-HierarchyScope -Xml $sectionsXml -ScopeName 'hsSections'
+339:     $pagesResult = Read-HierarchyScope -Xml $pagesXml -ScopeName 'hsPages'
+340: 
+341:     $captureCompletedAtUtc = [DateTime]::UtcNow.ToString('o')
+342: 
+343:     $result = [ordered]@{
+344:         success = $true
+345:         captureStartedAtUtc = $captureStartedAtUtc
+346:         captureCompletedAtUtc = $captureCompletedAtUtc
+347:         scopeResults = [ordered]@{
+348:             hsSections = $sectionsResult
+349:             hsPages = $pagesResult
+350:         }
+351:     }
+352: }
+353: catch {
+354:     $result = [ordered]@{
+355:         success = $false
+356:         captureStartedAtUtc = $captureStartedAtUtc
+357:         captureCompletedAtUtc = [DateTime]::UtcNow.ToString('o')
+358:         scopeResults = $null
+359:         error = (Get-DiagnosticError $_)
+360:     }
+361: }
+362: finally {
+363:     if ($null -ne $app) {
+364:         try {
+365:             [void][System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($app)
+366:         }
+367:         catch {
+368:             if ($null -eq $result) {
+369:                 $result = [ordered]@{}
+370:             }
+371:             $result['success'] = $false
+372:             $result['error'] = Get-DiagnosticError $_
+373:         }
+374:         $app = $null
+375:     }
+376: }
+377: 
+378: [Console]::Out.Write((ConvertTo-Json -InputObject $result -Depth 20 -Compress))
+379: `;
+380: 
+381: // -----------------------------------------------------------------------------
+382: // PowerShell script 3: one page, using piBasic and xs2013 only.
+383: // The page ID is restricted to the OneNote ID format before substitution.
+384: // -----------------------------------------------------------------------------
+385: 
+386: const PAGE_CONTENT_SCRIPT = String.raw`
+387: $ErrorActionPreference = 'Stop'
+388: [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+389: $pageId = '__ONE_NOTE_PAGE_ID__'
+390: $app = $null
+391: $result = $null
+392: 
+393: function New-PageContentFailure($record) {
+394:     $exception = $record.Exception
+395:     while ($null -ne $exception.InnerException) {
+396:         $exception = $exception.InnerException
+397:     }
+398:     return [ordered]@{
+399:         success = $false
+400:         pageId = $pageId
+401:         pageTitle = $null
+402:         xmlSchema = 'xs2013'
+403:         pageInfo = 'piBasic'
+404:         xmlLengthChars = $null
+405:         rawXmlIncluded = $false
+406:         error = @{
+407:             description = $exception.Message
+408:             hresult = ('0x{0:X8}' -f $exception.HResult)
+409:         }
+410:     }
+411: }
+412: 
+413: try {
+414:     $app = New-Object -ComObject 'OneNote.Application'
+415:     $xml = $null
+416:     # PageInfo.piBasic = 0, XMLSchema.xs2013 = 2.
+417:     [void]$app.GetPageContent($pageId, [ref]$xml, 0, 2)
+418:     if ([string]::IsNullOrWhiteSpace($xml)) {
+419:         throw 'GetPageContent returned no XML.'
+420:     }
+421: 
+422:     $document = New-Object System.Xml.XmlDocument
+423:     $document.XmlResolver = $null
+424:     $document.LoadXml($xml)
+425:     $root = $document.DocumentElement
+426:     if ($null -eq $root -or $root.LocalName -ne 'Page' -or
+427:         $root.NamespaceURI -ne 'http://schemas.microsoft.com/office/onenote/2013/onenote') {
+428:         throw 'GetPageContent did not return a OneNote 2013 Page root.'
+429:     }
+430: 
+431:     $title = $null
+432:     if ($root.HasAttribute('name')) { $title = $root.GetAttribute('name') }
+433:     $length = $xml.Length
+434:     $included = $length -le ${PAGE_XML_LIMIT_CHARS}
+435:     $result = [ordered]@{
+436:         success = $true
+437:         pageId = $pageId
+438:         pageTitle = $title
+439:         xmlSchema = 'xs2013'
+440:         pageInfo = 'piBasic'
+441:         xmlLengthChars = $length
+442:         rawXmlIncluded = $included
+443:     }
+444:     if ($included) {
+445:         $result['rawXml'] = $xml
+446:     }
+447:     else {
+448:         $result['omissionReason'] = 'Complete XML exceeds the ${PAGE_XML_LIMIT_CHARS}-character response limit.'
+449:     }
+450: }
+451: catch {
+452:     $result = New-PageContentFailure $_
+453: }
+454: finally {
+455:     if ($null -ne $app) {
+456:         try {
+457:             [void][System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($app)
+458:         }
+459:         catch {
+460:             $result = New-PageContentFailure $_
+461:         }
+462:         $app = $null
+463:     }
+464: }
+465: 
+466: [Console]::Out.Write((ConvertTo-Json -InputObject $result -Depth 5 -Compress))
+467: `;
+468: 
+469: // -----------------------------------------------------------------------------
+470: // TypeScript data types.
+471: // -----------------------------------------------------------------------------
+472: 
+473: type DiagnosticError = {
+474:     description: string;
+475:     hresult: string | null;
+476:     code?: "timeout";
+477: };
+478: 
+479: type Diagnostic = {
+480:     success: boolean;
+481:     notebookCount: number | null;
+482:     notebookNames: string[];
+483:     diagnostics?: string;
+484:     error?: DiagnosticError;
+485: };
+486: 
+487: type PageContentResult = {
+488:     success: boolean;
+489:     pageId: string;
+490:     pageTitle: string | null;
+491:     xmlSchema: "xs2013";
+492:     pageInfo: "piBasic";
+493:     xmlLengthChars: number | null;
+494:     rawXmlIncluded: boolean;
+495:     rawXml?: string;
+496:     omissionReason?: string;
+497:     error?: DiagnosticError;
+498:     diagnostics?: string;
+499: };
+500: 
+501: type NodeType =
+502:     | "Notebook"
+503:     | "SectionGroup"
+504:     | "Section"
+505:     | "Page"
+506:     | "UnfiledNotes"
+507:     | "OpenSections";
+508: 
+509: type ScopeName = "hsSections" | "hsPages";
+510: 
+511: type HierarchyNode = {
+512:     type: NodeType;
+513:     id: string | null;
+514:     name: string | null;
+515:     displayName: string | null;
+516:     isSpecialContainer: boolean;
+517:     parentId: string | null;
+518:     parentType: string | null;
+519:     parentName: string | null;
+520:     notebookId: string | null;
+521:     notebookName: string | null;
+522:     lastModifiedTime: string | null;
+523:     dateTime: string | null;
+524:     pageLevel: string | null;
+525:     isSubPage: string | null;
+526:     areAllPagesAvailable: string | null;
+527:     encrypted: string | null;
+528:     locked: string | null;
+529:     readOnly: string | null;
+530:     isDeletedPages: string | null;
+531:     sourceScope: ScopeName;
+532: };
+533: 
+534: type UnknownNodeType = {
+535:     name: string;
+536:     countHsSections: number;
+537:     countHsPages: number;
+538:     totalOccurrences: number;
+539: };
+540: 
+541: type ScopeInventory = {
+542:     scopeName: ScopeName;
+543:     nodes: HierarchyNode[];
+544:     unknownNodeTypes: { name: string; count: number }[];
+545:     missingIdCount: number;
+546:     missingNameCount: number;
+547:     totalNodeCount: number;
+548: };
+549: 
+550: type RawInventory = {
+551:     success: boolean;
+552:     captureStartedAtUtc: string;
+553:     captureCompletedAtUtc: string;
+554:     scopeResults: {
+555:         hsSections: ScopeInventory;
+556:         hsPages: ScopeInventory;
+557:     } | null;
+558:     error?: DiagnosticError;
+559: };
+560: 
+561: type InventorySummary = {
+562:     success: boolean;
+563:     inventoryId: string;
+564:     createdAtUtc: string;
+565:     expiresAtUtc: string;
+566:     snapshotLifetimeMinutes: number;
+567:     storage: "in-memory";
+568:     captureStartedAtUtc: string;
+569:     captureCompletedAtUtc: string;
+570:     notebookCount: number;
+571:     sectionGroupCount: number;
+572:     sectionCount: number;
+573:     pageCount: number;
+574:     specialContainerCount: number;
+575:     totalNodeCount: number;
+576:     missingIdCount: number;
+577:     missingNameCount: number;
+578:     identityUnverifiedCount: number;
+579:     metadataConflictCount: number;
+580:     metadataConflicts: Record<string, unknown>[];
+581:     unknownNodeTypes: UnknownNodeType[];
+582:     scopeComparison: Record<string, unknown>;
+583:     chunking: {
+584:         chunkSize: number;
+585:         maximumChunkSize: number;
+586:         totalChunks: number;
+587:         nextOffset: number;
+588:     };
+589:     note: string;
+590:     diagnostics?: string;
+591:     error?: DiagnosticError;
+592: };
+593: 
+594: type InventorySnapshot = {
+595:     inventoryId: string;
+596:     createdAtUtc: string;
+597:     expiresAtUnixMs: number;
+598:     expiresAtUtc: string;
+599:     nodes: HierarchyNode[];
+600:     summary: Omit<InventorySummary, "diagnostics">;
+601: };
+602: 
+603: type PowerShellExecution = {
+604:     success: boolean;
+605:     stdout: string;
+606:     stderr: string;
+607:     errorMessage?: string;
+608:     timedOut?: boolean;
+609: };
+610: 
+611: // One active snapshot per MCP process. It is intentionally memory-only;
+612: // no Deno filesystem permissions are required.
+613: const SNAPSHOT_LIFETIME_MS = 120 * 60 * 1000;
+614: const DEFAULT_CHUNK_SIZE = 40;
+615: const MAX_CHUNK_SIZE = 50;
+616: let activeSnapshot: InventorySnapshot | null = null;
+617: 
+618: // -----------------------------------------------------------------------------
+619: // Type guards and validation.
+620: // -----------------------------------------------------------------------------
+621: 
+622: function isRecord(value: unknown): value is Record<string, unknown> {
+623:     return typeof value === "object" && value !== null && !Array.isArray(value);
+624: }
+625: 
+626: function isNullableString(value: unknown): boolean {
+627:     return value === null || typeof value === "string";
+628: }
+629: 
+630: function isListParams(value: unknown): boolean {
+631:     if (value === undefined) return true;
+632:     if (!isRecord(value)) return false;
+633:     return Object.keys(value).every((key) => key === "cursor" || key === "_meta") &&
+634:         (! ("cursor" in value) || typeof value.cursor === "string") &&
+635:         (! ("_meta" in value) || isRecord(value._meta));
+636: }
+637: 
+638: function isDiagnostic(value: unknown): value is Diagnostic {
+639:     if (!isRecord(value) || typeof value.success !== "boolean" ||
+640:         !Array.isArray(value.notebookNames) ||
+641:         !value.notebookNames.every((name: unknown) => typeof name === "string")) {
+642:         return false;
+643:     }
+644:     if (value.success) {
+645:         return typeof value.notebookCount === "number" &&
+646:             Number.isInteger(value.notebookCount) &&
+647:             value.notebookCount === value.notebookNames.length;
+648:     }
+649:     return value.notebookCount === null && isRecord(value.error) &&
+650:         typeof value.error.description === "string" &&
+651:         (typeof value.error.hresult === "string" || value.error.hresult === null);
+652: }
+653: 
+654: function isHierarchyNode(value: unknown): value is HierarchyNode {
+655:     if (!isRecord(value)) return false;
+656:     const types: NodeType[] = [
+657:         "Notebook", "SectionGroup", "Section", "Page", "UnfiledNotes", "OpenSections",
+658:     ];
+659:     return types.includes(value.type as NodeType) &&
+660:         isNullableString(value.id) &&
+661:         isNullableString(value.name) &&
+662:         isNullableString(value.displayName) &&
+663:         typeof value.isSpecialContainer === "boolean" &&
+664:         isNullableString(value.parentId) &&
+665:         isNullableString(value.parentType) &&
+666:         isNullableString(value.parentName) &&
+667:         isNullableString(value.notebookId) &&
+668:         isNullableString(value.notebookName) &&
+669:         isNullableString(value.lastModifiedTime) &&
+670:         isNullableString(value.dateTime) &&
+671:         isNullableString(value.pageLevel) &&
+672:         isNullableString(value.isSubPage) &&
+673:         isNullableString(value.areAllPagesAvailable) &&
+674:         isNullableString(value.encrypted) &&
+675:         isNullableString(value.locked) &&
+676:         isNullableString(value.readOnly) &&
+677:         isNullableString(value.isDeletedPages) &&
+678:         (value.sourceScope === "hsSections" || value.sourceScope === "hsPages");
+679: }
+680: 
+681: function isScopeInventory(value: unknown, expected: ScopeName): value is ScopeInventory {
+682:     return isRecord(value) &&
+683:         value.scopeName === expected &&
+684:         Array.isArray(value.nodes) &&
+685:         value.nodes.every(isHierarchyNode) &&
+686:         Array.isArray(value.unknownNodeTypes) &&
+687:         value.unknownNodeTypes.every((item: unknown) =>
+688:             isRecord(item) && typeof item.name === "string" &&
+689:             typeof item.count === "number" && Number.isInteger(item.count) && item.count >= 0
+690:         ) &&
+691:         typeof value.missingIdCount === "number" && Number.isInteger(value.missingIdCount) &&
+692:         typeof value.missingNameCount === "number" && Number.isInteger(value.missingNameCount) &&
+693:         typeof value.totalNodeCount === "number" &&
+694:         value.totalNodeCount === value.nodes.length;
+695: }
+696: 
+697: function isRawInventory(value: unknown): value is RawInventory {
+698:     return isRecord(value) && value.success === true &&
+699:         typeof value.captureStartedAtUtc === "string" &&
+700:         typeof value.captureCompletedAtUtc === "string" &&
+701:         isRecord(value.scopeResults) &&
+702:         isScopeInventory(value.scopeResults.hsSections, "hsSections") &&
+703:         isScopeInventory(value.scopeResults.hsPages, "hsPages");
+704: }
+705: 
+706: function diagnosticFailure(description: string, code?: "timeout"): Diagnostic {
+707:     return {
+708:         success: false,
+709:         notebookCount: null,
+710:         notebookNames: [],
+711:         error: {
+712:             description,
+713:             hresult: null,
+714:             ...(code ? { code } : {}),
+715:         },
+716:     };
+717: }
+718: 
+719: function inventoryFailure(description: string, code?: "timeout"): Record<string, unknown> {
+720:     return {
+721:         success: false,
+722:         error: {
+723:             description,
+724:             hresult: null,
+725:             ...(code ? { code } : {}),
+726:         },
+727:     };
+728: }
+729: 
+730: // -----------------------------------------------------------------------------
+731: // Fixed PowerShell process runner.
+732: // -----------------------------------------------------------------------------
+733: 
+734: async function runPowerShell(script: string): Promise<PowerShellExecution> {
+735:     let child: Deno.ChildProcess | null = null;
+736:     let timer: ReturnType<typeof setTimeout> | undefined;
+737:     let timedOut = false;
+738: 
+739:     try {
+740:         child = new Deno.Command(POWERSHELL, {
+741:             args: [
+742:                 "-NoLogo",
+743:                 "-NoProfile",
+744:                 "-NonInteractive",
+745:                 "-STA",
+746:                 "-Command",
+747:                 script,
+748:             ],
+749:             stdin: "null",
+750:             stdout: "piped",
+751:             stderr: "piped",
+752:         }).spawn();
+753: 
+754:         timer = setTimeout(() => {
+755:             timedOut = true;
+756:             try {
+757:                 child?.kill("SIGKILL");
+758:             } catch {
+759:                 // Process may already have exited.
+760:             }
+761:         }, 30_000);
+762: 
+763:         const output = await child.output();
+764:         const decoder = new TextDecoder();
+765:         const stdout = decoder.decode(output.stdout);
+766:         const stderr = decoder.decode(output.stderr);
+767: 
+768:         if (timedOut) {
+769:             return {
+770:                 success: false,
+771:                 stdout,
+772:                 stderr,
+773:                 errorMessage: "PowerShell exceeded the 30-second execution timeout.",
+774:                 timedOut: true,
+775:             };
+776:         }
+777: 
+778:         if (!output.success) {
+779:             return {
+780:                 success: false,
+781:                 stdout,
+782:                 stderr,
+783:                 errorMessage: "PowerShell exited with code " + output.code + ".",
+784:             };
+785:         }
+786: 
+787:         return { success: true, stdout, stderr };
+788:     } catch (error) {
+789:         if (child !== null) {
+790:             try { child.kill("SIGKILL"); } catch { /* already exited */ }
+791:             try { await child.status; } catch { /* preserve original error */ }
+792:         }
+793:         return {
+794:             success: false,
+795:             stdout: "",
+796:             stderr: "",
+797:             errorMessage: error instanceof Error ? error.message : String(error),
+798:         };
+799:     } finally {
+800:         if (timer !== undefined) clearTimeout(timer);
+801:     }
+802: }
+803: 
+804: // -----------------------------------------------------------------------------
+805: // Tool 1: existing notebook-level diagnostic.
+806: // -----------------------------------------------------------------------------
+807: 
+808: async function diagnose(): Promise<Diagnostic> {
+809:     const execution = await runPowerShell(DIAGNOSTIC_SCRIPT);
+810:     let result: Diagnostic;
+811: 
+812:     if (!execution.success) {
+813:         result = diagnosticFailure(
+814:             execution.errorMessage ?? "PowerShell execution failed.",
+815:             execution.timedOut ? "timeout" : undefined,
+816:         );
+817:     } else {
+818:         try {
+819:             const parsed: unknown = JSON.parse(execution.stdout.trim());
+820:             result = isDiagnostic(parsed)
+821:                 ? parsed
+822:                 : diagnosticFailure("Invalid PowerShell diagnostic result.");
+823:         } catch {
+824:             result = diagnosticFailure("PowerShell returned invalid JSON.");
+825:         }
+826:     }
+827: 
+828:     if (execution.stderr.trim()) result = { ...result, diagnostics: execution.stderr };
+829:     return result;
+830: }
+831: 
+832: // -----------------------------------------------------------------------------
+833: // Tool 4: retrieve the complete piBasic XML for one page, within the limit.
+834: // -----------------------------------------------------------------------------
+835: 
+836: function pageContentFailure(pageId: string, description: string, code?: "timeout"): PageContentResult {
+837:     return {
+838:         success: false,
+839:         pageId,
+840:         pageTitle: null,
+841:         xmlSchema: "xs2013",
+842:         pageInfo: "piBasic",
+843:         xmlLengthChars: null,
+844:         rawXmlIncluded: false,
+845:         error: { description, hresult: null, ...(code ? { code } : {}) },
+846:     };
+847: }
+848: 
+849: function isPageContentResult(value: unknown, pageId: string): value is PageContentResult {
+850:     if (!isRecord(value) || typeof value.success !== "boolean" || value.pageId !== pageId ||
+851:         !isNullableString(value.pageTitle) || value.xmlSchema !== "xs2013" ||
+852:         value.pageInfo !== "piBasic" || typeof value.rawXmlIncluded !== "boolean") return false;
+853:     if (!value.success) {
+854:         return value.xmlLengthChars === null && value.rawXmlIncluded === false &&
+855:             isRecord(value.error) && typeof value.error.description === "string" &&
+856:             (typeof value.error.hresult === "string" || value.error.hresult === null);
+857:     }
+858:     if (typeof value.xmlLengthChars !== "number" || !Number.isSafeInteger(value.xmlLengthChars) ||
+859:         value.xmlLengthChars < 1) return false;
+860:     return value.rawXmlIncluded
+861:         ? typeof value.rawXml === "string" && value.rawXml.length === value.xmlLengthChars &&
+862:             value.xmlLengthChars <= PAGE_XML_LIMIT_CHARS
+863:         : value.xmlLengthChars > PAGE_XML_LIMIT_CHARS && typeof value.omissionReason === "string" &&
+864:             !("rawXml" in value);
+865: }
+866: 
+867: async function getOnenotePageContent(pageId: string): Promise<PageContentResult> {
+868:     // The validated ID contains only hexadecimal digits, braces, and hyphens.
+869:     const execution = await runPowerShell(PAGE_CONTENT_SCRIPT.replace("__ONE_NOTE_PAGE_ID__", pageId));
+870:     let result: PageContentResult;
+871:     if (!execution.success) {
+872:         result = pageContentFailure(pageId, execution.errorMessage ?? "PowerShell execution failed.",
+873:             execution.timedOut ? "timeout" : undefined);
+874:     } else {
+875:         try {
+876:             const parsed: unknown = JSON.parse(execution.stdout.trim());
+877:             result = isPageContentResult(parsed, pageId)
+878:                 ? parsed
+879:                 : pageContentFailure(pageId, "Invalid PowerShell page-content result.");
+880:         } catch {
+881:             result = pageContentFailure(pageId, "PowerShell returned invalid page-content JSON.");
+882:         }
+883:     }
+884:     if (execution.stderr.trim()) result = { ...result, diagnostics: execution.stderr };
+885:     return result;
+886: }
+887: 
+888: 
+889: // Phase 3E in-memory extractor and adapter. Source tree is authoritative.
+890: const structuredExtraction = (() => {
+891: // In-memory OneNote XML extraction. This module performs no I/O.
+892: const ONENOTE = "http://schemas.microsoft.com/office/onenote/2013/onenote";
+893: const XML = "http://www.w3.org/XML/1998/namespace";
+894: const XMLNS = "http://www.w3.org/2000/xmlns/";
+895: const KINDS = new Map<any, any>([
+896:     ...["Page", "Title", "Outline", "OEChildren", "OE", "Table", "Columns", "Column",
+897:         "Row", "Cell", "Image", "Size", "Position", "CallbackID", "OCRData", "OCRText",
+898:         "OCRToken"].map((name: any) => [name, name] as [string, string]),
+899:     ["T", "TextRun"],
+900: ]);
+901: const NAME = /^[\p{L}_:][\p{L}\p{N}\p{M}_.:\-\u00b7]*/u;
+902: const NCNAME = /^[\p{L}_][\p{L}\p{N}\p{M}_.\-\u00b7]*$/u;
+903: const XML_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+904: 
+905: function xmlDecode(value: any): any {
+906:     return value.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);|&/g, (match: any, entity: any) => {
+907:         if (!entity) throw new Error("Unrecognized XML entity");
+908:         if (entity[0] !== "#") return XML_ENTITIES[entity];
+909:         const point = entity[1] === "x" ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
+910:         if (!xmlCharacter(point)) {
+911:             throw new Error("Invalid XML character reference");
+912:         }
+913:         return String.fromCodePoint(point);
+914:     });
+915: }
+916: 
+917: function xmlCharacter(point: any): any {
+918:     return point === 9 || point === 10 || point === 13 ||
+919:         (point >= 0x20 && point <= 0xd7ff) || (point >= 0xe000 && point <= 0xfffd) ||
+920:         (point >= 0x10000 && point <= 0x10ffff);
+921: }
+922: 
+923: function tagEnd(xml: any, start: any): any {
+924:     let quote = "";
+925:     for (let i = start; i < xml.length; i++) {
+926:         const c = xml[i];
+927:         if (quote) { if (c === quote) quote = ""; }
+928:         else if (c === '"' || c === "'") quote = c;
+929:         else if (c === ">") return i;
+930:     }
+931:     throw new Error("Unclosed XML tag");
+932: }
+933: 
+934: function splitName(name: any): any {
+935:     const parts = name.split(":");
+936:     if (parts.length > 2 || parts.some((part: any) => !NCNAME.test(part))) throw new Error("Invalid qualified name");
+937:     return parts.length === 2 ? { prefix: parts[0], localName: parts[1] } : { prefix: "", localName: name };
+938: }
+939: 
+940: function readOpenTag(xml: any, start: any, end: any, inherited: any): any {
+941:     const body = xml.slice(start + 1, end);
+942:     const match = NAME.exec(body);
+943:     if (!match) throw new Error("Invalid XML element name");
+944:     const name = match[0];
+945:     let pos = name.length;
+946:     const attributes: any[] = [];
+947:     const namespaces = Object.assign(Object.create(null), inherited);
+948:     const seen = new Set();
+949:     let selfClosing = false;
+950:     while (pos < body.length) {
+951:         const space = /^[ \t\r\n]+/.exec(body.slice(pos));
+952:         if (space) pos += space[0].length;
+953:         if (pos === body.length) break;
+954:         if (body.slice(pos) === "/") { selfClosing = true; break; }
+955:         if (!space) throw new Error("Missing space before XML attribute");
+956:         const attr = /^([^ \t\r\n=/>]+)[ \t\r\n]*=[ \t\r\n]*(["'])([\s\S]*?)\2/.exec(body.slice(pos));
+957:         if (!attr || NAME.exec(attr[1])?.[0] !== attr[1] || seen.has(attr[1]) || attr[3].includes("<")) {
+958:             throw new Error("Invalid or duplicate XML attribute");
+959:         }
+960:         seen.add(attr[1]);
+961:         const value = xmlDecode(attr[3]);
+962:         const attrStart = start + 1 + pos;
+963:         attributes.push({ name: attr[1], value, rawValue: attr[3], quote: attr[2],
+964:             range: { start: attrStart, end: attrStart + attr[0].length } });
+965:         if (attr[1] === "xmlns" || attr[1].startsWith("xmlns:")) {
+966:             const prefix = attr[1] === "xmlns" ? "" : attr[1].slice(6);
+967:             if ((prefix && !NCNAME.test(prefix)) || prefix === "xmlns" || value === XMLNS ||
+968:                 (prefix === "xml" && value !== XML) || (prefix !== "xml" && value === XML) ||
+969:                 (prefix && !value)) throw new Error("Invalid XML namespace declaration");
+970:             namespaces[prefix] = value;
+971:         }
+972:         pos += attr[0].length;
+973:     }
+974:     if (body.endsWith("/")) selfClosing = true;
+975:     const resolve = (qualified: any, isAttribute: any) => {
+976:         const { prefix, localName } = splitName(qualified);
+977:         let namespaceUri = "";
+978:         if (!isAttribute && prefix === "xmlns") throw new Error("Invalid element namespace prefix");
+979:         if ((isAttribute && qualified === "xmlns") || prefix === "xmlns") namespaceUri = XMLNS;
+980:         else if (prefix) {
+981:             if (!(prefix in namespaces)) throw new Error("Undeclared XML namespace prefix");
+982:             namespaceUri = namespaces[prefix];
+983:         } else if (!isAttribute) namespaceUri = namespaces[""] ?? "";
+984:         return { localName, namespaceUri };
+985:     };
+986:     const expanded = new Set();
+987:     for (const attr of attributes) {
+988:         Object.assign(attr, resolve(attr.name, true));
+989:         const key = attr.namespaceUri + "|" + attr.localName;
+990:         if (expanded.has(key)) throw new Error("Duplicate expanded XML attribute");
+991:         expanded.add(key);
+992:     }
+993:     return { name, ...resolve(name, false), attributes, namespaces, selfClosing };
+994: }
+995: 
+996: // The bridge already validates XML with XmlDocument. This reader additionally keeps
+997: // lexical ranges and mixed-content order. DTDs are explicitly unsupported.
+998: function parseXml(xml: any, pageId: any): any {
+999:     if (typeof xml !== "string" || !xml.length) throw new Error("XML is required");
+1000:     for (const c of xml) if (!xmlCharacter(c.codePointAt(0))) throw new Error("Invalid XML character");
+1001:     const document: any = { kind: "Document", path: "", parentPath: null, children: [] };
+1002:     const stack = [document];
+1003:     const counters = new WeakMap<any, Map<string, number>>();
+1004:     let order = 0;
+1005:     const nextPath = (parent: any, label: any) => {
+1006:         const counts = counters.get(parent) ?? new Map<any, any>();
+1007:         counters.set(parent, counts);
+1008:         const index = (counts.get(label) ?? 0) + 1;
+1009:         counts.set(label, index);
+1010:         return `${parent.path}/${label}[${index}]`;
+1011:     };
+1012:     const addLeaf = (kind: any, label: any, start: any, end: any, value: any) => {
+1013:         const parent = stack.at(-1);
+1014:         if (parent === document && (kind === "Text" || kind === "CDATA") && value.trim()) {
+1015:             throw new Error("Text outside XML root");
+1016:         }
+1017:         parent.children.push({ kind, pageId, path: nextPath(parent, label), parentPath: parent.path,
+1018:             order: order++, range: { start, end }, raw: xml.slice(start, end), value });
+1019:     };
+1020:     let i = 0;
+1021:     while (i < xml.length) {
+1022:         if (xml[i] !== "<") {
+1023:             const end = xml.indexOf("<", i);
+1024:             const stop = end < 0 ? xml.length : end;
+1025:             const raw = xml.slice(i, stop);
+1026:             if (raw.includes("]]>")) throw new Error("Invalid XML character data");
+1027:             if (stack.at(-1) === document &&
+1028:                 !(i === 0 ? /^\uFEFF?[ \t\r\n]*$/ : /^[ \t\r\n]*$/).test(raw)) {
+1029:                 throw new Error("Invalid content outside XML root");
+1030:             }
+1031:             addLeaf("Text", "#text", i, stop, xmlDecode(raw));
+1032:             i = stop;
+1033:             continue;
+1034:         }
+1035:         const special: [string, string, number, string] | null = xml.startsWith("<![CDATA[", i) ? ["CDATA", "#cdata", 9, "]]>"]
+1036:             : xml.startsWith("<!--", i) ? ["Comment", "#comment", 4, "-->"]
+1037:             : xml.startsWith("<?", i) ? ["PI", "#pi", 2, "?>"] : null;
+1038:         if (special) {
+1039:             const [kind, label, offset, closing] = special;
+1040:             const end = xml.indexOf(closing, i + offset);
+1041:             if (end < 0) throw new Error(`Unclosed ${kind}`);
+1042:             if (kind === "CDATA" && stack.at(-1) === document) throw new Error("CDATA outside XML root");
+1043:             const value = xml.slice(i + offset, end);
+1044:             if (kind === "Comment" && (value.includes("--") || value.endsWith("-"))) throw new Error("Invalid XML comment");
+1045:             if (kind === "PI") {
+1046:                 const target = NAME.exec(value)?.[0];
+1047:                 if (!target || (value.length > target.length && !/^[ \t\r\n]/.test(value.slice(target.length)))) {
+1048:                     throw new Error("Invalid processing instruction");
+1049:                 }
+1050:                 if (target.toLowerCase() === "xml") {
+1051:                     const atStart = i === 0 || (i === 1 && xml[0] === "\uFEFF");
+1052:                     const declaration = /^xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(["'])1\.0\1(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(["'])[A-Za-z][A-Za-z0-9._-]*\2)?(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(["'])(?:yes|no)\3)?[ \t\r\n]*$/;
+1053:                     if (!atStart || !declaration.test(value)) throw new Error("Invalid or unsupported XML declaration");
+1054:                 }
+1055:             }
+1056:             addLeaf(kind, label, i, end + closing.length, value);
+1057:             i = end + closing.length;
+1058:             continue;
+1059:         }
+1060:         if (xml.startsWith("<!", i)) throw new Error("Unsupported XML declaration");
+1061:         const end = tagEnd(xml, i + 1);
+1062:         if (xml.startsWith("</", i)) {
+1063:             const closing = xml.slice(i + 2, end);
+1064:             const name = NAME.exec(closing)?.[0];
+1065:             if (!name || !/^[ \t\r\n]*$/.test(closing.slice(name.length))) throw new Error("Invalid XML closing tag");
+1066:             const node = stack.pop();
+1067:             if (node === document || node.name !== name) throw new Error("Mismatched XML closing tag");
+1068:             node.contentRange.end = i;
+1069:             node.range.end = end + 1;
+1070:         } else {
+1071:             const parent = stack.at(-1);
+1072:             const inherited = parent.namespaces ?? { xml: XML };
+1073:             const tag = readOpenTag(xml, i, end, inherited);
+1074:             const kind = tag.namespaceUri === ONENOTE ? KINDS.get(tag.localName) ?? "Unknown" : "Unknown";
+1075:             const node: any = { kind, name: tag.name, localName: tag.localName, namespaceUri: tag.namespaceUri,
+1076:                 attributes: tag.attributes, pageId, path: nextPath(parent, tag.name), parentPath: parent.path,
+1077:                 order: order++, range: { start: i, end: tag.selfClosing ? end + 1 : null },
+1078:                 contentRange: { start: end + 1, end: tag.selfClosing ? end + 1 : null }, children: [] };
+1079:             parent.children.push(node);
+1080:             if (!tag.selfClosing) {
+1081:                 Object.defineProperty(node, "namespaces", { value: tag.namespaces });
+1082:                 stack.push(node);
+1083:             }
+1084:         }
+1085:         i = end + 1;
+1086:     }
+1087:     if (stack.length !== 1) throw new Error("Unclosed XML element");
+1088:     const roots = document.children.filter((n: any) => n.name !== undefined);
+1089:     if (roots.length !== 1) throw new Error("Expected one XML root");
+1090:     return { document, root: roots[0] };
+1091: }
+1092: 
+1093: function walk(node: any, visit: any, ancestors: any[] = []): any {
+1094:     visit(node, ancestors);
+1095:     for (const child of node.children ?? []) walk(child, visit, [...ancestors, node]);
+1096: }
+1097: 
+1098: function characterContent(node: any): any {
+1099:     if (node.kind === "Text" || node.kind === "CDATA") return node.value;
+1100:     return (node.children ?? []).map(characterContent).join("");
+1101: }
+1102: 
+1103: const HTML_ENTITIES: Record<string, string> = { ...XML_ENTITIES, nbsp: "\u00a0", ndash: "\u2013", mdash: "\u2014",
+1104:     lsquo: "\u2018", rsquo: "\u2019", ldquo: "\u201c", rdquo: "\u201d", bull: "\u2022" };
+1105: function htmlDecode(value: any): any {
+1106:     return value.replace(/&(#x[0-9a-fA-F]+|#\d+|[A-Za-z]+);/g, (match: any, entity: any) => {
+1107:         if (entity[0] !== "#") return Object.hasOwn(HTML_ENTITIES, entity) ? HTML_ENTITIES[entity] : match;
+1108:         const point = entity[1] === "x" ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
+1109:         return point > 0 && point <= 0x10ffff && !(point >= 0xd800 && point <= 0xdfff)
+1110:             ? String.fromCodePoint(point) : match;
+1111:     });
+1112: }
+1113: 
+1114: // Only the derived display view interprets common inline HTML. The original
+1115: // payload, lexical XML, and all attributes remain available without rewriting.
+1116: function renderFragment(value: any): any {
+1117:     const transformations = new Set();
+1118:     const inline = /<\/?(span|b|strong|i|em|u|s|strike|sub|sup|font|a|br|p|div)\b(?:\s[^<>]*?)?\s*\/?>/gi;
+1119:     const stripped = value.replace(inline, (tag: any, name: any) => {
+1120:         if (name.toLowerCase() === "br" && !tag.startsWith("</")) {
+1121:             transformations.add("explicit-br-to-newline");
+1122:             return "\n";
+1123:         }
+1124:         transformations.add("inline-markup-removed");
+1125:         return "";
+1126:     });
+1127:     const text = htmlDecode(stripped);
+1128:     if (text !== stripped) transformations.add("entity-decoded");
+1129:     const uncertain = /<\/?[A-Za-z][^>]*>|&[A-Za-z][\w]+;/.test(text);
+1130:     return { text, transformations: [...transformations], uncertain };
+1131: }
+1132: 
+1133: function readableFragment(value: any): any { return renderFragment(value).text; }
+1134: 
+1135: function attribute(node: any, name: any): any {
+1136:     return node.attributes?.find((a: any) => a.localName.toLowerCase() === name.toLowerCase())?.value ?? null;
+1137: }
+1138: function nearest(ancestors: any, kind: any): any {
+1139:     for (let i = ancestors.length - 1; i >= 0; i--) if (ancestors[i].kind === kind) return ancestors[i];
+1140:     return null;
+1141: }
+1142: function attrValue(node: any, name: any): any {
+1143:     return node.attributes?.find((a: any) => a.namespaceUri === "" && a.localName === name)?.value ?? null;
+1144: }
+1145: function roleOf(ancestors: any): any {
+1146:     return nearest(ancestors, "Title") ? "title"
+1147:         : nearest(ancestors, "OCRData") || nearest(ancestors, "OCRText") ? "ocr"
+1148:         : nearest(ancestors, "Image") ? "image" : "body";
+1149: }
+1150: function sourceRef(node: any): any {
+1151:     return { pageId: node.pageId, path: node.path, order: node.order, range: node.range };
+1152: }
+1153: function extractPage(xml: any, identity: any): any {
+1154:     if (!onenoteValidIdentity(identity)) {
+1155:         throw new Error("Verified notebook or Unfiled Notes ancestry is required");
+1156:     }
+1157:     const { document, root } = parseXml(xml, identity.pageId);
+1158:     if (root.kind !== "Page") throw new Error("Expected an xs2013 OneNote Page");
+1159:     const elements: any[] = [], contexts = new Map<any, any>();
+1160:     walk(root, (node: any, ancestors: any) => {
+1161:         if (!node.name) return;
+1162:         elements.push(node);
+1163:         contexts.set(node.path, ancestors);
+1164:         if (node.kind === "TextRun" || node.kind === "OCRText") {
+1165:             node.payload = characterContent(node);
+1166:             node.sourceContent = xml.slice(node.contentRange.start, node.contentRange.end);
+1167:             const rendered = renderFragment(node.payload);
+1168:             node.readableText = rendered.text;
+1169:             node.rendering = { transformations: rendered.transformations,
+1170:                 uncertain: rendered.uncertain || node.children.some((c: any) => c.name) };
+1171:         }
+1172:         if (node.kind === "TextRun") node.role = roleOf(ancestors);
+1173:     });
+1174:     const by = (kind: any) => elements.filter((n: any) => n.kind === kind);
+1175:     const owner = (node: any, kind: any) => nearest(contexts.get(node.path) ?? [], kind);
+1176:     const owned = (parent: any, kind: any, ownerKind: any) => by(kind).filter((n: any) => owner(n, ownerKind) === parent);
+1177:     const nativeTextRuns = by("TextRun").filter((n: any) => n.role === "body");
+1178:     const paragraphs: any[] = [], paraMap = new Map<any, any>();
+1179:     for (const run of nativeTextRuns) {
+1180:         const parent = owner(run, "OE") ?? run;
+1181:         let p = paraMap.get(parent.path);
+1182:         if (!p) {
+1183:             p = { node: parent, runs: [], readableText: "", orphan: parent === run };
+1184:             paraMap.set(parent.path, p);
+1185:             paragraphs.push(p);
+1186:         }
+1187:         p.runs.push(run);
+1188:         p.readableText += run.readableText;
+1189:     }
+1190:     const tables = by("Table").map((node: any) => ({ node, columns: owned(node, "Column", "Table"),
+1191:         rows: owned(node, "Row", "Table").map((row: any) => ({ node: row,
+1192:             cells: owned(row, "Cell", "Row").filter((c: any) => owner(c, "Table") === node)
+1193:                 .map((cell: any) => ({ node: cell, children: cell.children })) })),
+1194:         gridInterpretation: "source-order-only", mergedCellInterpretation: "unsupported" }));
+1195:     const ocrRecords = by("OCRData").map((node: any) => {
+1196:         const children = owned(node, "OCRText", "OCRData");
+1197:         const related = elements.filter((n: any) => owner(n, "OCRData") === node);
+1198:         const languageMetadata = [node, ...related].flatMap((n: any) => n.attributes
+1199:             .filter((a: any) => /^(?:lang(?:uage)?(?:id|code)?|locale)$/i.test(a.localName) ||
+1200:                 (a.namespaceUri === XML && a.localName === "lang"))
+1201:             .map((attribute: any) => ({ node: n, attribute })));
+1202:         const hasOtherContent = [node, ...related].some((n: any) => n.kind !== "OCRText" && n.kind !== "OCRToken" &&
+1203:             (n.children.some((c: any) => (c.kind === "Text" || c.kind === "CDATA") && c.value.trim()) ||
+1204:                 n.attributes.some((a: any) => /^(text|value)$/i.test(a.localName) && a.value.trim())));
+1205:         const status = children.some((n: any) => n.readableText.trim()) ? "populated"
+1206:             : hasOtherContent || owned(node, "OCRToken", "OCRData").length ? "present-uninterpreted" : "empty";
+1207:         return { node, image: owner(node, "Image"), segments: children, tokens: owned(node, "OCRToken", "OCRData"),
+1208:             languageMetadata, status };
+1209:     });
+1210:     const images = by("Image").map((node: any) => {
+1211:         const records = ocrRecords.filter((o: any) => o.image === node);
+1212:         const detached = owned(node, "OCRText", "Image").some((n: any) => !owner(n, "OCRData"));
+1213:         const statuses = records.map((r: any) => r.status);
+1214:         const ocrStatus = detached ? "unresolved" : !records.length ? "absent"
+1215:             : statuses.includes("populated") ? "populated"
+1216:             : statuses.includes("present-uninterpreted") ? "present-uninterpreted" : "empty";
+1217:         return { node, callbackIds: owned(node, "CallbackID", "Image"),
+1218:             sizes: owned(node, "Size", "Image"), positions: owned(node, "Position", "Image"),
+1219:             format: attrValue(node, "format"), ocrRecords: records, ocrStatus };
+1220:     });
+1221:     const result: any = { identity: { ...identity }, sourceXml: xml, document, root,
+1222:         titles: by("Title"), outlines: by("Outline"), nativeTextRuns, paragraphs, tables, images, ocrRecords,
+1223:         unassociatedOcrTexts: by("OCRText").filter((n: any) => !owner(n, "OCRData")),
+1224:         unknownElements: by("Unknown") };
+1225:     result.audit = auditPage(result);
+1226:     return result;
+1227: }
+1228: 
+1229: // Independent lexical pass over the original XML. It records source attributes,
+1230: // child order, character data and locations without consulting the extracted tree.
+1231: function sourceLedger(xml: any): any {
+1232:     const document: any = { path: "", namespaces: { xml: XML }, counts: new Map<any, any>(), children: [] };
+1233:     const stack: any[] = [document], nodes: any[] = [];
+1234:     const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<\/[^>]*>|<(?:[^<>"']|"[^"]*"|'[^']*')*>|[^<]+/gy;
+1235:     const append = (parent: any, label: any, data: any) => {
+1236:         const index = (parent.counts.get(label) ?? 0) + 1;
+1237:         parent.counts.set(label, index);
+1238:         const node: any = { ...data, path: parent.path + "/" + label + "[" + index + "]",
+1239:             parentPath: parent.path, order: nodes.length, children: [], counts: new Map<any, any>() };
+1240:         parent.children.push(node);
+1241:         nodes.push(node);
+1242:         return node;
+1243:     };
+1244:     let pos = 0;
+1245:     while (pos < xml.length) {
+1246:         tokens.lastIndex = pos;
+1247:         const match = tokens.exec(xml);
+1248:         if (!match) throw new Error("Unrecognized XML in source audit");
+1249:         const raw = match[0], start = pos, end = pos + raw.length;
+1250:         pos = end;
+1251:         const parent = stack.at(-1);
+1252:         if (raw.startsWith("</")) {
+1253:             if (stack.length === 1 || parent.name !== raw.slice(2, -1).trim()) throw new Error("Source closing tag mismatch");
+1254:             parent.range.end = end;
+1255:             parent.contentRange.end = start;
+1256:             stack.pop();
+1257:         } else if (raw.startsWith("<!--") || raw.startsWith("<![CDATA[") || raw.startsWith("<?") || raw[0] !== "<") {
+1258:             const kind = raw.startsWith("<!--") ? "Comment" : raw.startsWith("<![CDATA[") ? "CDATA"
+1259:                 : raw.startsWith("<?") ? "PI" : "Text";
+1260:             const label = ({ Comment: "#comment", CDATA: "#cdata", PI: "#pi", Text: "#text" })[kind];
+1261:             const value = kind === "Comment" ? raw.slice(4, -3) : kind === "CDATA" ? raw.slice(9, -3)
+1262:                 : kind === "PI" ? raw.slice(2, -2) : xmlDecode(raw);
+1263:             append(parent, label, { kind, range: { start, end }, raw, value });
+1264:             if (kind === "Text" || kind === "CDATA") for (const frame of stack) {
+1265:                 frame.characters = (frame.characters ?? "") + value;
+1266:             }
+1267:         } else {
+1268:             if (raw.startsWith("<!")) throw new Error("Unsupported XML declaration in source audit");
+1269:             const body = raw.slice(1, -1), name = NAME.exec(body)?.[0];
+1270:             if (!name) throw new Error("Invalid source element name");
+1271:             const selfClosing = body.endsWith("/"), limit = body.length - (selfClosing ? 1 : 0);
+1272:             const namespaces = Object.assign(Object.create(null), parent.namespaces);
+1273:             const attributes: any[] = [];
+1274:             const attrPattern = /\s+([^\s=/>]+)\s*=\s*(["'])([\s\S]*?)\2/gy;
+1275:             let at = name.length;
+1276:             while (at < limit && !/^\s*$/.test(body.slice(at, limit))) {
+1277:                 attrPattern.lastIndex = at;
+1278:                 const a = attrPattern.exec(body);
+1279:                 if (!a || attrPattern.lastIndex > limit) throw new Error("Invalid source attribute");
+1280:                 const leading = /^\s*/.exec(a[0])![0].length;
+1281:                 const attrStart = start + 1 + at + leading;
+1282:                 const value = xmlDecode(a[3]);
+[Output truncated. Continue reading with offset: 1283]
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "path": "tests/identity_test.ts",
+  "limit": 2000
+}
+```
+
+Read file tests/identity_test.ts, lines 1-543
+1: import {
+2:     onenoteIdentityId,
+3:     onenoteResolveIdentity,
+4:     onenoteValidIdentity,
+5: } from "../src/onenote_identity.ts";
+6: 
+7: const NOTEBOOK_ID = "{00000000-0000-4000-8000-000000000001}";
+8: const SECTION_ID = "{abcdef02-2345-4abc-8def-0123456789ab}";
+9: const PAGE_ID = "{abcdef03-2345-4abc-8def-0123456789ab}";
+10: const GROUP_ID = "{00000000-0000-4000-8000-000000000004}";
+11: const UNFILED_ID = "{00000000-0000-4000-8000-000000000005}";
+12: 
+13: type SyntheticNode = {
+14:     type: string;
+15:     id: string | null;
+16:     name?: string | null;
+17:     parentType: string | null;
+18:     parentId: string | null;
+19:     notebookId?: string | null;
+20:     notebookName?: string | null;
+21:     isSpecialContainer?: boolean;
+22: };
+23: 
+24: type SyntheticAncestryNode = {
+25:     type: string;
+26:     id: string;
+27:     name: string | null;
+28:     parentType: string | null;
+29:     parentId: string | null;
+30:     notebookId: string | null;
+31: };
+32: 
+33: type SyntheticIdentity = {
+34:     pageId: string;
+35:     pageTitle: string | null;
+36:     sectionId: string;
+37:     sectionName: string | null;
+38:     notebookId: string | null;
+39:     notebookName: string | null;
+40:     containerType: "Notebook" | "UnfiledNotes";
+41:     isUnfiled: boolean;
+42:     ancestry: SyntheticAncestryNode[];
+43: };
+44: 
+45: function deepEqual(actual: unknown, expected: unknown): boolean {
+46:     if (Object.is(actual, expected)) return true;
+47:     if (
+48:         typeof actual !== "object" || actual === null ||
+49:         typeof expected !== "object" || expected === null
+50:     ) {
+51:         return false;
+52:     }
+53:     if (Array.isArray(actual) !== Array.isArray(expected)) return false;
+54:     if (Array.isArray(actual) && Array.isArray(expected)) {
+55:         return actual.length === expected.length &&
+56:             actual.every((value, index) => deepEqual(value, expected[index]));
+57:     }
+58:     const actualRecord = actual as Record<string, unknown>;
+59:     const expectedRecord = expected as Record<string, unknown>;
+60:     const actualKeys = Object.keys(actualRecord);
+61:     const expectedKeys = Object.keys(expectedRecord);
+62:     return actualKeys.length === expectedKeys.length &&
+63:         actualKeys.every((key, index) =>
+64:             key === expectedKeys[index] &&
+65:             deepEqual(actualRecord[key], expectedRecord[key])
+66:         );
+67: }
+68: 
+69: function assertEqual(actual: unknown, expected: unknown, label: string): void {
+70:     if (!deepEqual(actual, expected)) {
+71:         throw new Error(
+72:             `${label}: expected ${JSON.stringify(expected)}, received ${JSON.stringify(actual)}`,
+73:         );
+74:     }
+75: }
+76: 
+77: function notebookHierarchy(): SyntheticNode[] {
+78:     return [
+79:         {
+80:             type: "Notebook",
+81:             id: NOTEBOOK_ID,
+82:             name: "Synthetic Notebook",
+83:             parentType: "Root",
+84:             parentId: null,
+85:             notebookId: NOTEBOOK_ID,
+86:             notebookName: "Synthetic Notebook",
+87:         },
+88:         {
+89:             type: "Section",
+90:             id: SECTION_ID,
+91:             name: "Synthetic Section",
+92:             parentType: "Notebook",
+93:             parentId: NOTEBOOK_ID,
+94:             notebookId: NOTEBOOK_ID,
+95:             notebookName: "Synthetic Notebook",
+96:         },
+97:         {
+98:             type: "Page",
+99:             id: PAGE_ID,
+100:             name: "Synthetic Page",
+101:             parentType: "Section",
+102:             parentId: SECTION_ID,
+103:             notebookId: NOTEBOOK_ID,
+104:             notebookName: "Synthetic Notebook",
+105:         },
+106:     ];
+107: }
+108: 
+109: function unfiledHierarchy(): SyntheticNode[] {
+110:     return [
+111:         {
+112:             type: "UnfiledNotes",
+113:             id: UNFILED_ID,
+114:             name: null,
+115:             parentType: "Root",
+116:             parentId: null,
+117:             notebookId: null,
+118:             notebookName: null,
+119:             isSpecialContainer: true,
+120:         },
+121:         {
+122:             type: "Section",
+123:             id: SECTION_ID,
+124:             name: "Synthetic Unfiled Section",
+125:             parentType: "UnfiledNotes",
+126:             parentId: UNFILED_ID,
+127:             notebookId: null,
+128:             notebookName: null,
+129:         },
+130:         {
+131:             type: "Page",
+132:             id: PAGE_ID,
+133:             name: "Synthetic Unfiled Page",
+134:             parentType: "Section",
+135:             parentId: SECTION_ID,
+136:             notebookId: null,
+137:             notebookName: null,
+138:         },
+139:     ];
+140: }
+141: 
+142: function expectedNotebookIdentity(): SyntheticIdentity {
+143:     return {
+144:         pageId: PAGE_ID,
+145:         pageTitle: "Synthetic Page",
+146:         sectionId: SECTION_ID,
+147:         sectionName: "Synthetic Section",
+148:         notebookId: NOTEBOOK_ID,
+149:         notebookName: "Synthetic Notebook",
+150:         containerType: "Notebook",
+151:         isUnfiled: false,
+152:         ancestry: [
+153:             {
+154:                 type: "Section",
+155:                 id: SECTION_ID,
+156:                 name: "Synthetic Section",
+157:                 parentType: "Notebook",
+158:                 parentId: NOTEBOOK_ID,
+159:                 notebookId: NOTEBOOK_ID,
+160:             },
+161:             {
+162:                 type: "Notebook",
+163:                 id: NOTEBOOK_ID,
+164:                 name: "Synthetic Notebook",
+165:                 parentType: "Root",
+166:                 parentId: null,
+167:                 notebookId: NOTEBOOK_ID,
+168:             },
+169:         ],
+170:     };
+171: }
+172: 
+173: function expectedUnfiledIdentity(): SyntheticIdentity {
+174:     return {
+175:         pageId: PAGE_ID,
+176:         pageTitle: "Synthetic Unfiled Page",
+177:         sectionId: SECTION_ID,
+178:         sectionName: "Synthetic Unfiled Section",
+179:         notebookId: null,
+180:         notebookName: null,
+181:         containerType: "UnfiledNotes",
+182:         isUnfiled: true,
+183:         ancestry: [
+184:             {
+185:                 type: "Section",
+186:                 id: SECTION_ID,
+187:                 name: "Synthetic Unfiled Section",
+188:                 parentType: "UnfiledNotes",
+189:                 parentId: UNFILED_ID,
+190:                 notebookId: null,
+191:             },
+192:             {
+193:                 type: "UnfiledNotes",
+194:                 id: UNFILED_ID,
+195:                 name: null,
+196:                 parentType: "Root",
+197:                 parentId: null,
+198:                 notebookId: null,
+199:             },
+200:         ],
+201:     };
+202: }
+203: 
+204: Deno.test("onenoteIdentityId validates synthetic IDs and length boundaries", () => {
+205:     const exactLimit = `${NOTEBOOK_ID}{${"a".repeat(107)}}{${"b".repeat(107)}}`;
+206:     const overLimit = `${NOTEBOOK_ID}{${"a".repeat(108)}}{${"b".repeat(107)}}`;
+207: 
+208:     assertEqual(exactLimit.length, 256, "synthetic 256-character fixture");
+209:     assertEqual(onenoteIdentityId(NOTEBOOK_ID), true, "lowercase UUID");
+210:     assertEqual(onenoteIdentityId(NOTEBOOK_ID.toUpperCase()), true, "uppercase UUID");
+211:     assertEqual(onenoteIdentityId(`${NOTEBOOK_ID}{abc}{DEF}`), true, "extended ID");
+212:     assertEqual(onenoteIdentityId(exactLimit), true, "256-character ID");
+213:     assertEqual(onenoteIdentityId(overLimit), false, "257-character ID");
+214:     assertEqual(onenoteIdentityId(null), false, "null");
+215:     assertEqual(onenoteIdentityId(undefined), false, "undefined");
+216:     assertEqual(onenoteIdentityId(""), false, "empty string");
+217:     assertEqual(onenoteIdentityId(` ${PAGE_ID}`), false, "leading whitespace");
+218:     assertEqual(onenoteIdentityId(`${PAGE_ID} `), false, "trailing whitespace");
+219:     assertEqual(onenoteIdentityId(PAGE_ID.slice(1, -1)), false, "missing braces");
+220:     assertEqual(onenoteIdentityId(42), false, "non-string");
+221: });
+222: 
+223: Deno.test("onenoteValidIdentity accepts a synthetic notebook identity", () => {
+224:     const identity = expectedNotebookIdentity();
+225: 
+226:     assertEqual(onenoteValidIdentity(identity), true, "valid notebook identity");
+227:     assertEqual(onenoteValidIdentity(null), false, "null identity");
+228:     assertEqual(onenoteValidIdentity(undefined), false, "undefined identity");
+229:     assertEqual(onenoteValidIdentity({}), false, "empty object");
+230:     assertEqual(onenoteValidIdentity({ ...identity, pageId: "" }), false, "empty page ID");
+231:     assertEqual(onenoteValidIdentity({ ...identity, sectionId: null }), false, "null section ID");
+232:     assertEqual(onenoteValidIdentity({ ...identity, ancestry: [] }), false, "empty ancestry");
+233:     assertEqual(
+234:         onenoteValidIdentity({ ...identity, isUnfiled: true }),
+235:         false,
+236:         "Unfiled Notes flag on a notebook identity",
+237:     );
+238:     assertEqual(
+239:         onenoteValidIdentity({ ...identity, notebookName: "" }),
+240:         false,
+241:         "empty notebook name",
+242:     );
+243:     assertEqual(
+244:         onenoteValidIdentity({ ...identity, notebookName: "   " }),
+245:         false,
+246:         "whitespace-only notebook name",
+247:     );
+248:     assertEqual(
+249:         onenoteValidIdentity({ ...identity, sectionName: "" }),
+250:         false,
+251:         "empty section name",
+252:     );
+253: 
+254:     const emptyRootParentId = structuredClone(identity);
+255:     emptyRootParentId.ancestry[1].parentId = "";
+256:     assertEqual(
+257:         onenoteValidIdentity(emptyRootParentId),
+258:         true,
+259:         "empty-string Root parent ID",
+260:     );
+261: 
+262:     const brokenLink = structuredClone(identity);
+263:     brokenLink.ancestry[0].parentId = GROUP_ID;
+264:     assertEqual(onenoteValidIdentity(brokenLink), false, "broken ancestry link");
+265: 
+266:     const notebookMismatch = structuredClone(identity);
+267:     notebookMismatch.ancestry[0].notebookId = null;
+268:     assertEqual(
+269:         onenoteValidIdentity(notebookMismatch),
+270:         false,
+271:         "ancestry notebook ID mismatch",
+272:     );
+273: 
+274:     const duplicateAncestor = structuredClone(identity);
+275:     duplicateAncestor.ancestry = [
+276:         {
+277:             type: "Section",
+278:             id: SECTION_ID,
+279:             name: "Synthetic Section",
+280:             parentType: "SectionGroup",
+281:             parentId: GROUP_ID,
+282:             notebookId: NOTEBOOK_ID,
+283:         },
+284:         {
+285:             type: "SectionGroup",
+286:             id: GROUP_ID,
+287:             name: "Synthetic Section Group",
+288:             parentType: "SectionGroup",
+289:             parentId: GROUP_ID,
+290:             notebookId: NOTEBOOK_ID,
+291:         },
+292:         {
+293:             type: "SectionGroup",
+294:             id: GROUP_ID,
+295:             name: "Synthetic Section Group",
+296:             parentType: "Notebook",
+297:             parentId: NOTEBOOK_ID,
+298:             notebookId: NOTEBOOK_ID,
+299:         },
+300:         {
+301:             type: "Notebook",
+302:             id: NOTEBOOK_ID,
+303:             name: "Synthetic Notebook",
+304:             parentType: "Root",
+305:             parentId: null,
+306:             notebookId: NOTEBOOK_ID,
+307:         },
+308:     ];
+309:     assertEqual(
+310:         onenoteValidIdentity(duplicateAncestor),
+311:         false,
+312:         "duplicate ancestry entry",
+313:     );
+314: });
+315: 
+316: Deno.test("onenoteValidIdentity accepts a synthetic Unfiled Notes identity and preserves null rules", () => {
+317:     const identity = expectedUnfiledIdentity();
+318: 
+319:     assertEqual(onenoteValidIdentity(identity), true, "valid Unfiled Notes identity");
+320:     assertEqual(
+321:         onenoteValidIdentity({ ...identity, notebookId: "" }),
+322:         false,
+323:         "empty-string notebook ID on Unfiled Notes identity",
+324:     );
+325:     assertEqual(
+326:         onenoteValidIdentity({ ...identity, notebookName: "" }),
+327:         false,
+328:         "empty-string notebook name on Unfiled Notes identity",
+329:     );
+330: 
+331:     const emptyRootParentId = structuredClone(identity);
+332:     emptyRootParentId.ancestry[1].parentId = "";
+333:     assertEqual(
+334:         onenoteValidIdentity(emptyRootParentId),
+335:         true,
+336:         "empty-string Root parent ID on Unfiled Notes identity",
+337:     );
+338: });
+339: 
+340: Deno.test("onenoteResolveIdentity resolves synthetic notebook hierarchies", () => {
+341:     assertEqual(
+342:         onenoteResolveIdentity(notebookHierarchy(), PAGE_ID),
+343:         expectedNotebookIdentity(),
+344:         "direct notebook hierarchy",
+345:     );
+346: 
+347:     const groupedNodes = notebookHierarchy();
+348:     const section = groupedNodes.find((node) => node.type === "Section")!;
+349:     section.parentType = "SectionGroup";
+350:     section.parentId = GROUP_ID;
+351:     groupedNodes.push({
+352:         type: "SectionGroup",
+353:         id: GROUP_ID,
+354:         name: "Synthetic Section Group",
+355:         parentType: "Notebook",
+356:         parentId: NOTEBOOK_ID,
+357:         notebookId: NOTEBOOK_ID,
+358:         notebookName: "Synthetic Notebook",
+359:     });
+360:     const expectedGrouped = expectedNotebookIdentity();
+361:     expectedGrouped.ancestry = [
+362:         {
+363:             type: "Section",
+364:             id: SECTION_ID,
+365:             name: "Synthetic Section",
+366:             parentType: "SectionGroup",
+367:             parentId: GROUP_ID,
+368:             notebookId: NOTEBOOK_ID,
+369:         },
+370:         {
+371:             type: "SectionGroup",
+372:             id: GROUP_ID,
+373:             name: "Synthetic Section Group",
+374:             parentType: "Notebook",
+375:             parentId: NOTEBOOK_ID,
+376:             notebookId: NOTEBOOK_ID,
+377:         },
+378:         {
+379:             type: "Notebook",
+380:             id: NOTEBOOK_ID,
+381:             name: "Synthetic Notebook",
+382:             parentType: "Root",
+383:             parentId: null,
+384:             notebookId: NOTEBOOK_ID,
+385:         },
+386:     ];
+387:     assertEqual(
+388:         onenoteResolveIdentity(groupedNodes, PAGE_ID),
+389:         expectedGrouped,
+390:         "section group hierarchy",
+391:     );
+392: });
+393: 
+394: Deno.test("onenoteResolveIdentity resolves synthetic Unfiled Notes and normalizes empty metadata", () => {
+395:     assertEqual(
+396:         onenoteResolveIdentity(unfiledHierarchy(), PAGE_ID),
+397:         expectedUnfiledIdentity(),
+398:         "null metadata",
+399:     );
+400: 
+401:     const emptyMetadataNodes = unfiledHierarchy();
+402:     emptyMetadataNodes.find((node) => node.type === "Page")!.notebookId = "";
+403:     emptyMetadataNodes.find((node) => node.type === "Page")!.notebookName = "";
+404:     emptyMetadataNodes.find((node) => node.type === "Section")!.notebookId = "";
+405:     emptyMetadataNodes.find((node) => node.type === "UnfiledNotes")!.notebookId = "";
+406:     assertEqual(
+407:         onenoteResolveIdentity(emptyMetadataNodes, PAGE_ID),
+408:         expectedUnfiledIdentity(),
+409:         "empty strings normalize to null",
+410:     );
+411: });
+412: 
+413: Deno.test("onenoteResolveIdentity rejects synthetic invalid and ambiguous hierarchies", () => {
+414:     assertEqual(
+415:         onenoteResolveIdentity(null as any, PAGE_ID),
+416:         null,
+417:         "null node array",
+418:     );
+419:     assertEqual(onenoteResolveIdentity([], PAGE_ID), null, "empty node array");
+420:     assertEqual(
+421:         onenoteResolveIdentity(notebookHierarchy(), ""),
+422:         null,
+423:         "empty requested ID",
+424:     );
+425:     assertEqual(
+426:         onenoteResolveIdentity(notebookHierarchy(), null as any),
+427:         null,
+428:         "null requested ID",
+429:     );
+430:     assertEqual(
+431:         onenoteResolveIdentity(notebookHierarchy(), SECTION_ID),
+432:         null,
+433:         "non-page requested ID",
+434:     );
+435: 
+436:     const duplicatePage = notebookHierarchy();
+437:     duplicatePage.push({ ...duplicatePage.find((node) => node.type === "Page")! });
+438:     assertEqual(
+439:         onenoteResolveIdentity(duplicatePage, PAGE_ID),
+440:         null,
+441:         "duplicate page",
+442:     );
+443: 
+444:     const missingSection = notebookHierarchy().filter((node) => node.type !== "Section");
+445:     assertEqual(
+446:         onenoteResolveIdentity(missingSection, PAGE_ID),
+447:         null,
+448:         "missing section",
+449:     );
+450: 
+451:     const missingNotebook = notebookHierarchy().filter((node) => node.type !== "Notebook");
+452:     assertEqual(
+453:         onenoteResolveIdentity(missingNotebook, PAGE_ID),
+454:         null,
+455:         "missing notebook",
+456:     );
+457: 
+458:     const mismatchedNotebookId = notebookHierarchy();
+459:     mismatchedNotebookId.find((node) => node.type === "Section")!.notebookId = GROUP_ID;
+460:     assertEqual(
+461:         onenoteResolveIdentity(mismatchedNotebookId, PAGE_ID),
+462:         null,
+463:         "ancestry notebook ID mismatch",
+464:     );
+465: 
+466:     const mismatchedMetadata = notebookHierarchy();
+467:     mismatchedMetadata.find((node) => node.type === "Page")!.notebookName = "";
+468:     assertEqual(
+469:         onenoteResolveIdentity(mismatchedMetadata, PAGE_ID),
+470:         null,
+471:         "empty notebook name with a non-null notebook ID",
+472:     );
+473: 
+474:     const emptyParentId = notebookHierarchy();
+475:     emptyParentId.find((node) => node.type === "Page")!.parentId = "";
+476:     assertEqual(
+477:         onenoteResolveIdentity(emptyParentId, PAGE_ID),
+478:         null,
+479:         "empty section parent ID",
+480:     );
+481: 
+482:     const nonSpecialUnfiled = unfiledHierarchy();
+483:     nonSpecialUnfiled.find((node) => node.type === "UnfiledNotes")!.isSpecialContainer = false;
+484:     assertEqual(
+485:         onenoteResolveIdentity(nonSpecialUnfiled, PAGE_ID),
+486:         null,
+487:         "Unfiled Notes node without special-container flag",
+488:     );
+489: 
+490:     const cycle = notebookHierarchy();
+491:     const notebook = cycle.find((node) => node.type === "Notebook")!;
+492:     notebook.parentType = "Section";
+493:     notebook.parentId = SECTION_ID;
+494:     assertEqual(
+495:         onenoteResolveIdentity(cycle, PAGE_ID),
+496:         null,
+497:         "ancestry cycle",
+498:     );
+499: });
+500: 
+501: Deno.test("onenoteResolveIdentity preserves exact case-sensitive node matching", () => {
+502:     const upperPageId = PAGE_ID.toUpperCase();
+503:     const upperPageNodes = notebookHierarchy();
+504:     upperPageNodes.find((node) => node.type === "Page")!.id = upperPageId;
+505:     assertEqual(
+506:         onenoteResolveIdentity(upperPageNodes, PAGE_ID),
+507:         null,
+508:         "page ID with different case",
+509:     );
+510:     const expectedUpperPage = expectedNotebookIdentity();
+511:     expectedUpperPage.pageId = upperPageId;
+512:     assertEqual(
+513:         onenoteResolveIdentity(upperPageNodes, upperPageId),
+514:         expectedUpperPage,
+515:         "page ID with exact case",
+516:     );
+517: 
+518:     const upperSectionId = SECTION_ID.toUpperCase();
+519:     const upperSectionNodes = notebookHierarchy();
+520:     upperSectionNodes.find((node) => node.type === "Section")!.id = upperSectionId;
+521:     assertEqual(
+522:         onenoteResolveIdentity(upperSectionNodes, PAGE_ID),
+523:         null,
+524:         "ancestry ID with different case",
+525:     );
+526:     upperSectionNodes.find((node) => node.type === "Page")!.parentId = upperSectionId;
+527:     const expectedUpperSection = expectedNotebookIdentity();
+528:     expectedUpperSection.sectionId = upperSectionId;
+529:     expectedUpperSection.ancestry[0].id = upperSectionId;
+530:     assertEqual(
+531:         onenoteResolveIdentity(upperSectionNodes, PAGE_ID),
+532:         expectedUpperSection,
+533:         "ancestry ID with exact case",
+534:     );
+535: 
+536:     const lowerSectionType = notebookHierarchy();
+537:     lowerSectionType.find((node) => node.type === "Section")!.type = "section";
+538:     assertEqual(
+539:         onenoteResolveIdentity(lowerSectionType, PAGE_ID),
+540:         null,
+541:         "ancestry node type with different case",
+542:     );
+543: });
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "path": "opencode.json",
+  "limit": 2000
+}
+```
+
+Permission denied: read
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "path": "tests/entrypoint_test.ts",
+  "limit": 2000
+}
+```
+
+Read file tests/entrypoint_test.ts, lines 1-8
+1: import "../src/onenote_com_server.ts";
+2: 
+3: Deno.test(
+4:     "bridge module imports without starting the MCP STDIO entrypoint",
+5:     () => {
+6:         // Successful module import is the smoke-test assertion.
+7:     },
+8: );
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "path": "src/onenote_identity.ts",
+  "limit": 2000
+}
+```
+
+Read file src/onenote_identity.ts, lines 1-75
+1: // Shared hierarchy identity checks. Embedded in the production bridge.
+2: function onenoteIdentityId(value: any): boolean {
+3:     return typeof value === "string" && value.length <= 256 && value.trim() === value &&
+4:         /^\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}(?:\{[0-9a-f]+\}\{[0-9a-f]+\})?$/i.test(value);
+5: }
+6: 
+7: function onenoteValidIdentity(identity: any): boolean {
+8:     if (!identity || !onenoteIdentityId(identity.pageId) || !onenoteIdentityId(identity.sectionId) ||
+9:         !Array.isArray(identity.ancestry) || identity.ancestry.length < 2) return false;
+10:     const unfiled = identity.isUnfiled === true;
+11:     if (unfiled) {
+12:         if (identity.containerType !== "UnfiledNotes" || identity.notebookId !== null ||
+13:             identity.notebookName !== null) return false;
+14:     } else if (identity.isUnfiled !== false || identity.containerType !== "Notebook" ||
+15:         !onenoteIdentityId(identity.notebookId) || typeof identity.notebookName !== "string" ||
+16:         !identity.notebookName.trim()) return false;
+17:     const chain = identity.ancestry;
+18:     if (chain[0]?.type !== "Section" || chain[0]?.id !== identity.sectionId ||
+19:         typeof identity.sectionName !== "string" || !identity.sectionName.trim() ||
+20:         chain[0]?.name !== identity.sectionName) return false;
+21:     const seen = new Set<string>();
+22:     for (let i = 0; i < chain.length; i++) {
+23:         const n = chain[i];
+24:         if (!n || !onenoteIdentityId(n.id) || n.notebookId !== identity.notebookId) return false;
+25:         const key = n.type + "|" + n.id;
+26:         if (seen.has(key)) return false;
+27:         seen.add(key);
+28:         if (i < chain.length - 1) {
+29:             const next = chain[i + 1];
+30:             if ((i > 0 && n.type !== "SectionGroup") || !next ||
+31:                 n.parentType !== next.type || n.parentId !== next.id) return false;
+32:         } else {
+33:             if (n.type !== identity.containerType || n.parentType !== "Root" ||
+34:                 (n.parentId !== null && n.parentId !== "")) return false;
+35:             if (!unfiled && (n.id !== identity.notebookId || n.name !== identity.notebookName)) return false;
+36:         }
+37:     }
+38:     return true;
+39: }
+40: 
+41: function onenoteResolveIdentity(nodes: any[], requestedId: string): any {
+42:     if (!Array.isArray(nodes) || !onenoteIdentityId(requestedId)) return null;
+43:     const pages = nodes.filter((n: any) => n.type === "Page" && n.id === requestedId);
+44:     if (pages.length !== 1) return null;
+45:     const page = pages[0];
+46:     if (page.parentType !== "Section" || !onenoteIdentityId(page.parentId)) return null;
+47:     const notebookId = page.notebookId || null;
+48:     const notebookName = page.notebookName || null;
+49:     if ((notebookId === null) !== (notebookName === null)) return null;
+50:     const ancestry: any[] = [];
+51:     const seen = new Set<string>();
+52:     let type = page.parentType, id = page.parentId;
+53:     while (type !== "Root") {
+54:         const key = type + "|" + id;
+55:         if (seen.has(key)) return null;
+56:         seen.add(key);
+57:         const matches = nodes.filter((n: any) => n.type === type && n.id === id);
+58:         if (matches.length !== 1) return null;
+59:         const n = matches[0];
+60:         if ((n.notebookId || null) !== notebookId) return null;
+61:         ancestry.push({ type: n.type, id: n.id, name: n.name ?? null,
+62:             parentType: n.parentType, parentId: n.parentId ?? null, notebookId: n.notebookId || null });
+63:         if (type === "UnfiledNotes" && n.isSpecialContainer !== true) return null;
+64:         type = n.parentType;
+65:         id = n.parentId;
+66:         if (ancestry.length > nodes.length) return null;
+67:     }
+68:     const containerType = notebookId === null ? "UnfiledNotes" : "Notebook";
+69:     const identity = { pageId: page.id, pageTitle: page.name, sectionId: page.parentId,
+70:         sectionName: ancestry[0]?.name, notebookId, notebookName, containerType,
+71:         isUnfiled: notebookId === null, ancestry };
+72:     return onenoteValidIdentity(identity) ? identity : null;
+73: }
+74: 
+75: export { onenoteIdentityId, onenoteValidIdentity, onenoteResolveIdentity };
+
+---
+
+## Assistant
+
+_Thinking:_
+
+Read server truncated at 1282; need rest including IIFE end, extraction record, snapshot, adapt signature. Read offset 1280 onward.
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "path": "src/onenote_com_server.ts",
+  "offset": 1280,
+  "limit": 1200
+}
+```
+
+Read file src/onenote_com_server.ts, lines 1280-2305
+1280:                 const leading = /^\s*/.exec(a[0])![0].length;
+1281:                 const attrStart = start + 1 + at + leading;
+1282:                 const value = xmlDecode(a[3]);
+1283:                 attributes.push({ name: a[1], value, rawValue: a[3], quote: a[2],
+1284:                     range: { start: attrStart, end: start + 1 + attrPattern.lastIndex } });
+1285:                 if (a[1] === "xmlns") namespaces[""] = value;
+1286:                 else if (a[1].startsWith("xmlns:")) namespaces[a[1].slice(6)] = value;
+1287:                 at = attrPattern.lastIndex;
+1288:             }
+1289:             const resolve = (qname: any, isAttr: any) => {
+1290:                 const { prefix, localName } = splitName(qname);
+1291:                 const namespaceUri = (isAttr && qname === "xmlns") || prefix === "xmlns" ? XMLNS
+1292:                     : prefix ? namespaces[prefix] : isAttr ? "" : namespaces[""] ?? "";
+1293:                 if (namespaceUri === undefined) throw new Error("Undeclared source namespace");
+1294:                 return { localName, namespaceUri };
+1295:             };
+1296:             for (const a of attributes) Object.assign(a, resolve(a.name, true));
+1297:             const resolved = resolve(name, false);
+1298:             const kind = resolved.namespaceUri === ONENOTE ? KINDS.get(resolved.localName) ?? "Unknown" : "Unknown";
+1299:             const node = append(parent, name, { name, ...resolved, kind, attributes, namespaces, range: { start, end },
+1300:                 contentRange: { start: end, end }, counts: new Map<any, any>(), characters: "" });
+1301:             node.role = kind === "TextRun" ? roleOf(stack) : null;
+1302:             if (!selfClosing) stack.push(node);
+1303:         }
+1304:     }
+1305:     if (stack.length !== 1) throw new Error("Unclosed source element");
+1306:     return nodes;
+1307: }
+1308: 
+1309: function auditPage(page: any): any {
+1310:     const source = sourceLedger(page.sourceXml);
+1311:     const sourceByPath = new Map<any, any>(source.map((n: any) => [n.path, n]));
+1312:     const actual: any[] = [], visited = new WeakSet<any>();
+1313:     let repeatedObjects = 0;
+1314:     const visit = (node: any, parent: any) => {
+1315:         if (visited.has(node)) { repeatedObjects++; return; }
+1316:         visited.add(node);
+1317:         actual.push({ node, parent });
+1318:         for (const child of node.children ?? []) visit(child, node);
+1319:     };
+1320:     for (const node of page.document.children) visit(node, page.document);
+1321:     const actualByPath = new Map<any, any>();
+1322:     for (const { node } of actual) {
+1323:         if (actualByPath.has(node.path)) repeatedObjects++;
+1324:         else actualByPath.set(node.path, node);
+1325:     }
+1326:     const elements = source.filter((n: any) => n.name), represented = actual.filter(({ node }: any) => node.name);
+1327:     const missing = elements.filter((n: any) => !actualByPath.has(n.path)).length;
+1328:     const extra = represented.filter(({ node }: any) => !sourceByPath.has(node.path)).length;
+1329:     const distribution = (list: any) => {
+1330:         const counts: Record<string, number> = {};
+1331:         for (const n of list) if (n.name) {
+1332:             const key = "{" + n.namespaceUri + "}" + n.localName;
+1333:             counts[key] = (counts[key] ?? 0) + 1;
+1334:         }
+1335:         return counts;
+1336:     };
+1337:     const attrSignature = (attrs: any) => JSON.stringify((attrs ?? []).map((a: any) =>
+1338:         [a.name, a.localName, a.namespaceUri, a.value, a.rawValue, a.quote, a.range.start, a.range.end]));
+1339:     let attributes = 0, ordering = 0, native = 0, ocr = 0, parents = 0, locations = 0, unknown = 0, unresolved = 0;
+1340:     for (let i = 0; i < actual.length; i++) {
+1341:         const { node, parent } = actual[i], s = sourceByPath.get(node.path);
+1342:         if (!s) { unresolved++; continue; }
+1343:         if (node.order !== s.order || source[i]?.path !== node.path ||
+1344:             JSON.stringify((node.children ?? []).map((n: any) => n.path)) !== JSON.stringify(s.children.map((n: any) => n.path))) ordering++;
+1345:         if (node.parentPath !== s.parentPath || parent.path !== s.parentPath) parents++;
+1346:         if (node.range?.start !== s.range.start || node.range?.end !== s.range.end ||
+1347:             (s.name && (node.contentRange?.start !== s.contentRange.start || node.contentRange?.end !== s.contentRange.end))) locations++;
+1348:         if (node.pageId !== page.identity.pageId || node.kind !== s.kind || node.name !== s.name ||
+1349:             node.namespaceUri !== s.namespaceUri) unresolved++;
+1350:         if (s.name && attrSignature(node.attributes) !== attrSignature(s.attributes)) attributes++;
+1351:         if (!s.name && (node.raw !== s.raw || node.value !== s.value)) locations++;
+1352:         if (s.kind === "TextRun") {
+1353:             const expectedContent = page.sourceXml.slice(s.contentRange.start, s.contentRange.end);
+1354:             if (node.role !== s.role || node.payload !== s.characters || node.sourceContent !== expectedContent ||
+1355:                 node.readableText !== renderFragment(s.characters).text) native++;
+1356:         }
+1357:         if (s.kind === "OCRText" && (node.payload !== s.characters ||
+1358:             node.sourceContent !== page.sourceXml.slice(s.contentRange.start, s.contentRange.end) ||
+1359:             node.readableText !== renderFragment(s.characters).text)) ocr++;
+1360:         if (s.kind === "Unknown" && (node.name !== s.name || attrSignature(node.attributes) !== attrSignature(s.attributes))) unknown++;
+1361:     }
+1362:     const sourceOwner = (node: any, kind: any) => {
+1363:         let p = sourceByPath.get(node.parentPath);
+1364:         while (p) { if (p.kind === kind) return p; p = sourceByPath.get(p.parentPath); }
+1365:         return null;
+1366:     };
+1367:     const ofKind = (kind: any) => elements.filter((n: any) => n.kind === kind);
+1368:     const owned = (parent: any, kind: any, ownerKind: any) => ofKind(kind).filter((n: any) => sourceOwner(n, ownerKind)?.path === parent.path);
+1369:     const sameRefs = (refs: any, expected: any) => Array.isArray(refs) && refs.length === expected.length &&
+1370:         refs.every((n: any, i: any) => n === actualByPath.get(expected[i].path));
+1371:     const sourceRoot = source.find((n: any) => n.kind === "Page" && n.parentPath === "");
+1372:     if (!sourceRoot || page.root !== actualByPath.get(sourceRoot.path) ||
+1373:         !sameRefs(page.titles, ofKind("Title")) || !sameRefs(page.outlines, ofKind("Outline"))) unresolved++;
+1374:     let table = 0;
+1375:     const tableSources = ofKind("Table");
+1376:     if (page.tables.length !== tableSources.length) table++;
+1377:     for (let i = 0; i < tableSources.length; i++) {
+1378:         const s = tableSources[i], t = page.tables[i];
+1379:         if (!t || t.node !== actualByPath.get(s.path)) { table++; continue; }
+1380:         if (!sameRefs(t.columns, owned(s, "Column", "Table"))) table++;
+1381:         const rows = owned(s, "Row", "Table");
+1382:         if (t.rows.length !== rows.length) table++;
+1383:         for (let j = 0; j < rows.length; j++) {
+1384:             const row = t.rows[j], sr = rows[j];
+1385:             if (!row || row.node !== actualByPath.get(sr.path)) { table++; continue; }
+1386:             const cells = owned(sr, "Cell", "Row").filter((c: any) => sourceOwner(c, "Table")?.path === s.path);
+1387:             if (row.cells.length !== cells.length) table++;
+1388:             for (let k = 0; k < cells.length; k++) {
+1389:                 const c = row.cells[k], sc = cells[k], actualCell = actualByPath.get(sc.path);
+1390:                 if (!c || c.node !== actualCell || c.children !== actualCell?.children) table++;
+1391:             }
+1392:         }
+1393:     }
+1394:     const body = ofKind("TextRun").filter((n: any) => n.role === "body");
+1395:     // Overlapping semantic objects inside a run have no unambiguous flat-text view.
+1396:     // Preserve the XML tree, but fail completeness instead of duplicating content.
+1397:     for (const n of source.filter((n: any) => n.name && ["TextRun", "OCRData", "OCRText", "Image", "Title"].includes(n.kind))) {
+1398:         if (sourceOwner(n, "TextRun")?.role === "body") native++;
+1399:     }
+1400:     if (ofKind("Page").length !== 1) unresolved++;
+1401:     if (!sameRefs(page.nativeTextRuns, body)) native++;
+1402:     const expectedParagraphs = new Map<any, any>();
+1403:     for (const run of body) {
+1404:         const owner = sourceOwner(run, "OE") ?? run;
+1405:         if (!expectedParagraphs.has(owner.path)) expectedParagraphs.set(owner.path, []);
+1406:         expectedParagraphs.get(owner.path).push(run);
+1407:     }
+1408:     if (page.paragraphs.length !== expectedParagraphs.size) native++;
+1409:     let pi = 0;
+1410:     for (const [path, runs] of expectedParagraphs) {
+1411:         const p = page.paragraphs[pi++];
+1412:         if (!p || p.node !== actualByPath.get(path) || !sameRefs(p.runs, runs) ||
+1413:             p.readableText !== runs.map((n: any) => actualByPath.get(n.path)?.readableText ?? "").join("")) native++;
+1414:     }
+1415:     const imageSources = ofKind("Image"), dataSources = ofKind("OCRData");
+1416:     if (page.images.length !== imageSources.length || page.ocrRecords.length !== dataSources.length) ocr++;
+1417:     for (let i = 0; i < dataSources.length; i++) {
+1418:         const s = dataSources[i], r = page.ocrRecords[i], image = sourceOwner(s, "Image");
+1419:         const related = source.filter((n: any) => n.name && sourceOwner(n, "OCRData") === s);
+1420:         const languages = [s, ...related].flatMap((n: any) => n.attributes
+1421:             .filter((a: any) => /^(?:lang(?:uage)?(?:id|code)?|locale)$/i.test(a.localName) ||
+1422:                 (a.namespaceUri === XML && a.localName === "lang"))
+1423:             .map((a: any) => ({ path: n.path, name: a.name, value: a.value })));
+1424:         const actualLanguages = (r?.languageMetadata ?? []).map((a: any) =>
+1425:             ({ path: a.node?.path, name: a.attribute?.name, value: a.attribute?.value }));
+1426:         const segments = owned(s, "OCRText", "OCRData");
+1427:         const tokens = owned(s, "OCRToken", "OCRData");
+1428:         const otherContent = [s, ...related].some((n: any) => n.kind !== "OCRText" && n.kind !== "OCRToken" &&
+1429:             (n.children.some((c: any) => (c.kind === "Text" || c.kind === "CDATA") && c.value.trim()) ||
+1430:                 n.attributes.some((a: any) => /^(text|value)$/i.test(a.localName) && a.value.trim())));
+1431:         const status = segments.some((n: any) => renderFragment(n.characters).text.trim()) ? "populated"
+1432:             : otherContent || tokens.length ? "present-uninterpreted" : "empty";
+1433:         if (!r || r.node !== actualByPath.get(s.path) || r.image !== (image ? actualByPath.get(image.path) : null) ||
+1434:             !sameRefs(r.segments, segments) || !sameRefs(r.tokens, tokens) || r.status !== status ||
+1435:             JSON.stringify(actualLanguages) !== JSON.stringify(languages)) ocr++;
+1436:     }
+1437:     for (let i = 0; i < imageSources.length; i++) {
+1438:         const s = imageSources[i], image = page.images[i];
+1439:         const records = owned(s, "OCRData", "Image").map((n: any) => page.ocrRecords.find((r: any) => r.node === actualByPath.get(n.path)));
+1440:         const detachedText = owned(s, "OCRText", "Image").some((n: any) => !sourceOwner(n, "OCRData"));
+1441:         const statuses = records.map((r: any) => r?.status);
+1442:         const expectedStatus = detachedText ? "unresolved" : !records.length ? "absent"
+1443:             : statuses.includes("populated") ? "populated"
+1444:             : statuses.includes("present-uninterpreted") ? "present-uninterpreted" : "empty";
+1445:         if (!image || image.node !== actualByPath.get(s.path) || image.format !== attrValue(s, "format") ||
+1446:             !sameRefs(image.callbackIds, owned(s, "CallbackID", "Image")) ||
+1447:             !sameRefs(image.sizes, owned(s, "Size", "Image")) ||
+1448:             !sameRefs(image.positions, owned(s, "Position", "Image")) ||
+1449:             image.ocrStatus !== expectedStatus || image.ocrRecords.length !== records.length ||
+1450:             image.ocrRecords.some((r: any, j: any) => r !== records[j])) ocr++;
+1451:     }
+1452:     const detached = ofKind("OCRText").filter((n: any) => !sourceOwner(n, "OCRData"));
+1453:     if (!sameRefs(page.unassociatedOcrTexts, detached)) ocr++;
+1454:     const unresolvedOcrAssociations = detached.length + ofKind("OCRData").filter((n: any) => !sourceOwner(n, "Image")).length;
+1455:     if (!sameRefs(page.unknownElements, ofKind("Unknown"))) unknown++;
+1456:     const rootId = attrValue(page.root, "ID");
+1457:     const rootIdentity = rootId === null ? "provided-only" :
+1458:         rootId.toLowerCase() === page.identity.pageId.toLowerCase() ? "matched" : "mismatch";
+1459:     if (rootIdentity === "mismatch") unresolved++;
+1460:     const discrepancies = { attributes, ordering, native, ocr, parents, locations, table, unknown, unresolved };
+1461:     const complete = !missing && !extra && !repeatedObjects && !unresolvedOcrAssociations &&
+1462:         Object.values(discrepancies).every((n: any) => n === 0) &&
+1463:         JSON.stringify(Object.entries(distribution(elements)).sort()) ===
+1464:         JSON.stringify(Object.entries(distribution(represented.map(({ node }: any) => node))).sort());
+1465:     const count = (kind: any) => ofKind(kind).length;
+1466:     return { status: complete ? "pass" : "fail", sourceElementCount: elements.length,
+1467:         representedElementCount: represented.length, missingElements: missing, unexpectedElements: extra,
+1468:         duplicateRepresentations: repeatedObjects, attributeDiscrepancies: attributes, orderingDiscrepancies: ordering,
+1469:         nativeTextRunDiscrepancies: native, ocrDiscrepancies: ocr, parentDiscrepancies: parents,
+1470:         sourceLocationDiscrepancies: locations, tableDiscrepancies: table, unknownDiscrepancies: unknown,
+1471:         unresolvedObjectIdentities: unresolved, unresolvedOcrAssociations, rootIdentity,
+1472:         sourceNameDistribution: distribution(elements), representedNameDistribution: distribution(represented.map(({ node }: any) => node)),
+1473:         nativeBodyTCount: body.length, extractedTextRunCount: page.nativeTextRuns.length,
+1474:         paragraphCount: page.paragraphs.length, tables: count("Table"), rows: count("Row"), cells: count("Cell"),
+1475:         columns: count("Column"), images: count("Image"), ocrData: count("OCRData"), ocrText: count("OCRText"),
+1476:         unknownElementCount: count("Unknown"),
+1477:         nativeTextChars: page.nativeTextRuns.reduce((sum: any, n: any) => sum + n.readableText.length, 0),
+1478:         ocrTextChars: ofKind("OCRText").reduce((sum: any, n: any) => sum + (actualByPath.get(n.path)?.readableText.length ?? 0), 0) };
+1479: }
+1480: 
+1481: 
+1482: // In-memory adapter for the production get_onenote_page_content result.
+1483: 
+1484: const XML_LIMIT = 1_000_000;
+1485: const ID = /^\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}(?:\{[0-9a-f]+\}\{[0-9a-f]+\})?$/i;
+1486: const record = (v: any) => v !== null && typeof v === "object" && !Array.isArray(v);
+1487: const validId = (v: any) => typeof v === "string" && v.length <= 256 && v.trim() === v && ID.test(v);
+1488: 
+1489: function adaptPageContent(input: any, identity: any): any {
+1490:     let reportedXmlLengthChars: number | null = null, diagnostics: string | undefined;
+1491:     const incomplete = (status: any, reason: any, error?: any) => ({ state: "incomplete", status, reason,
+1492:         reportedXmlLengthChars, ...(diagnostics ? { diagnostics } : {}), ...(error ? { error } : {}) });
+1493:     if (!record(identity) || !onenoteValidIdentity(identity)) {
+1494:         return incomplete("invalid-identity", "Page, section and container ancestry must be verified.");
+1495:     }
+1496:     let value = input, envelopeError;
+1497:     if (record(input) && "content" in input) {
+1498:         if (!Array.isArray(input.content) || input.content.length !== 1 || input.content[0]?.type !== "text" ||
+1499:             typeof input.content[0].text !== "string" || ("isError" in input && typeof input.isError !== "boolean")) {
+1500:             return incomplete("invalid-response", "Expected one MCP text result.");
+1501:         }
+1502:         envelopeError = input.isError;
+1503:         try { value = JSON.parse(input.content[0].text); }
+1504:         catch { return incomplete("invalid-response", "MCP text is not valid JSON."); }
+1505:     }
+1506:     if (!record(value) || typeof value.success !== "boolean") {
+1507:         return incomplete("invalid-response", "Missing page-content result status.");
+1508:     }
+1509:     if (Number.isSafeInteger(value.xmlLengthChars) && value.xmlLengthChars >= 0) {
+1510:         reportedXmlLengthChars = value.xmlLengthChars;
+1511:     }
+1512:     if (typeof value.diagnostics === "string" && value.diagnostics) diagnostics = value.diagnostics;
+1513:     if (envelopeError !== undefined && envelopeError === value.success) {
+1514:         return incomplete("invalid-response", "MCP and page-content success states conflict.");
+1515:     }
+1516:     if (!validId(value.pageId) || value.pageId !== identity.pageId || !("pageTitle" in value) ||
+1517:         !(value.pageTitle === null || typeof value.pageTitle === "string") ||
+1518:         value.xmlSchema !== "xs2013" || value.pageInfo !== "piBasic" || typeof value.rawXmlIncluded !== "boolean") {
+1519:         return incomplete("invalid-response", "Page identity, title metadata or XML settings are missing or inconsistent.");
+1520:     }
+1521:     if (!value.success) {
+1522:         if (!record(value.error) || typeof value.error.description !== "string" ||
+1523:             !(typeof value.error.hresult === "string" || value.error.hresult === null) ||
+1524:             value.rawXmlIncluded || "rawXml" in value) {
+1525:             return incomplete("invalid-response", "Malformed COM failure result.");
+1526:         }
+1527:         return incomplete("com-error", value.error.description, value.error);
+1528:     }
+1529:     if (!value.rawXmlIncluded) {
+1530:         if (reportedXmlLengthChars !== null && reportedXmlLengthChars > XML_LIMIT &&
+1531:             typeof value.omissionReason === "string" && value.omissionReason.length && !("rawXml" in value)) {
+1532:             return incomplete("oversized", value.omissionReason);
+1533:         }
+1534:         return incomplete("incomplete-xml", "Complete XML was not supplied.");
+1535:     }
+1536:     if (typeof value.rawXml !== "string" || reportedXmlLengthChars === null || reportedXmlLengthChars < 1 ||
+1537:         reportedXmlLengthChars > XML_LIMIT || value.rawXml.length !== reportedXmlLengthChars) {
+1538:         return incomplete("incomplete-xml", "XML is missing, exceeds the limit, or does not match its reported length.");
+1539:     }
+1540:     let page;
+1541:     try { page = extractPage(value.rawXml, { ...identity, pageTitle: value.pageTitle ?? identity.pageTitle }); }
+1542:     catch (e) { return incomplete("invalid-xml", e instanceof Error ? e.message : String(e)); }
+1543:     if (page.audit.status !== "pass") return incomplete("audit-failed", "Source preservation audit failed.");
+1544:     return { state: "complete", status: "complete", reportedXmlLengthChars,
+1545:         identity: page.identity, page, audit: page.audit, ...(diagnostics ? { diagnostics } : {}) };
+1546: }
+1547: 
+1548: 
+1549: return { adaptPageContent };
+1550: })();
+1551: 
+1552: // Page extraction snapshots are independent of hierarchy snapshots.
+1553: const EXTRACTION_LIFETIME_MS = 120 * 60 * 1000;
+1554: const EXTRACTION_MAX_CHUNK_CHARS = 256_000;
+1555: const EXTRACTION_RECORD_CHARS = 96_000;
+1556: const EXTRACTION_FRAGMENT_CHARS = 20_000;
+1557: type ExtractRecord = Record<string, unknown>;
+1558: type ExtractionSnapshot = {
+1559:     id: string;
+1560:     createdAtUtc: string;
+1561:     expiresAtUtc: string;
+1562:     expiresAt: number;
+1563:     identity: Record<string, unknown>;
+1564:     // Retain the authoritative Phase 3E tree for the lifetime of the snapshot.
+1565:     page: unknown;
+1566:     records: ExtractRecord[];
+1567:     sourceRecordCount: number;
+1568: };
+1569: let activeExtraction: ExtractionSnapshot | null = null;
+1570: let extractionExpiryTimer: ReturnType<typeof setTimeout> | undefined;
+1571: 
+1572: function clearExtraction(): void {
+1573:     if (extractionExpiryTimer !== undefined) clearTimeout(extractionExpiryTimer);
+1574:     extractionExpiryTimer = undefined;
+1575:     activeExtraction = null;
+1576: }
+1577: 
+1578: function extractionFailure(code: string, description: string, extra: Record<string, unknown> = {}) {
+1579:     return { success: false, error: { code, description }, ...extra };
+1580: }
+1581: 
+1582: function extractionRecords(page: any): { records: ExtractRecord[]; sourceRecordCount: number } {
+1583:     const records: ExtractRecord[] = [];
+1584:     let index = 0;
+1585:     const xml: string = page.sourceXml;
+1586:     const add = (record: ExtractRecord) => {
+1587:         const serialized = JSON.stringify(record);
+1588:         if (serialized.length <= EXTRACTION_RECORD_CHARS) {
+1589:             records.push(record);
+1590:             return;
+1591:         }
+1592:         // Split the serialized record, preserving UTF-16 surrogate pairs.
+1593:         const parts: string[] = [];
+1594:         for (let start = 0; start < serialized.length;) {
+1595:             let end = Math.min(start + EXTRACTION_FRAGMENT_CHARS, serialized.length);
+1596:             if (end < serialized.length && /[\uD800-\uDBFF]/.test(serialized[end - 1]) &&
+1597:                 /[\uDC00-\uDFFF]/.test(serialized[end])) end--;
+1598:             parts.push(serialized.slice(start, end));
+1599:             start = end;
+1600:         }
+1601:         parts.forEach((part, partIndex) => records.push({
+1602:             recordType: "record-fragment", sourceIndex: record.sourceIndex,
+1603:             sourceOrder: record.order, partIndex, partCount: parts.length,
+1604:             encoding: "json-utf16", oversizedRecordChars: serialized.length, jsonFragment: part,
+1605:         }));
+1606:     };
+1607:     // Iterative preorder includes document-level text, comments and instructions.
+1608:     const pending = [...page.document.children].reverse();
+1609:     while (pending.length) {
+1610:         const node = pending.pop();
+1611:         const record: ExtractRecord = {
+1612:             recordType: node.name ? "element" : "lexical",
+1613:             sourceIndex: index++, kind: node.kind, pageId: node.pageId,
+1614:             path: node.path, parentPath: node.parentPath, order: node.order, range: node.range,
+1615:         };
+1616:         if (node.name) {
+1617:             Object.assign(record, {
+1618:                 name: node.name, localName: node.localName, namespaceUri: node.namespaceUri,
+1619:                 attributes: node.attributes, contentRange: node.contentRange,
+1620:                 openRaw: xml.slice(node.range.start, node.contentRange.start),
+1621:                 closeRaw: xml.slice(node.contentRange.end, node.range.end),
+1622:             });
+1623:             if (node.role !== undefined) record.role = node.role;
+1624:             if (node.payload !== undefined) {
+1625:                 Object.assign(record, { payload: node.payload, sourceContent: node.sourceContent,
+1626:                     readableText: node.readableText, rendering: node.rendering });
+1627:             }
+1628:         } else {
+1629:             Object.assign(record, { raw: node.raw, value: node.value });
+1630:         }
+1631:         add(record);
+1632:         for (let i = (node.children?.length ?? 0) - 1; i >= 0; i--) pending.push(node.children[i]);
+1633:     }
+1634:     return { records, sourceRecordCount: index };
+1635: }
+1636: 
+1637: async function extractOnenotePage(pageId: string): Promise<Record<string, unknown>> {
+1638:     // The adapter requires verified parent identities. Refresh hierarchy metadata
+1639:     // only when there is no current snapshot; this never retrieves page content.
+1640:     if (!activeSnapshot || Date.now() >= activeSnapshot.expiresAtUnixMs) {
+1641:         const inventory = await inventoryOnenoteHierarchy();
+1642:         if (inventory.success !== true) {
+1643:             return extractionFailure("identity-unavailable", "Hierarchy inventory failed.", { inventoryError: inventory.error });
+1644:         }
+1645:     }
+1646:     const identity = onenoteResolveIdentity(activeSnapshot?.nodes ?? [], pageId);
+1647:     if (!identity) {
+1648:         return extractionFailure("invalid-identity", "A unique page with verified section and container ancestry is required.");
+1649:     }
+1650:     const result = await getOnenotePageContent(pageId);
+1651:     const adapted = structuredExtraction.adaptPageContent(result, identity);
+1652:     if (adapted.state !== "complete" || adapted.audit.status !== "pass") {
+1653:         return extractionFailure(adapted.status ?? "audit-failed", adapted.reason ?? "Extraction failed.", {
+1654:             xmlComplete: false, ...(adapted.error ? { detail: adapted.error } : {}),
+1655:             ...(adapted.diagnostics ? { diagnostics: adapted.diagnostics } : {}),
+1656:         });
+1657:     }
+1658:     const page = adapted.page, audit = adapted.audit;
+1659:     let prepared: ReturnType<typeof extractionRecords>;
+1660:     try { prepared = extractionRecords(page); }
+1661:     catch (error) { return extractionFailure("record-preparation-failed", String(error)); }
+1662:     const now = Date.now(), expiresAt = now + EXTRACTION_LIFETIME_MS, id = crypto.randomUUID();
+1663:     const createdAtUtc = new Date(now).toISOString(), expiresAtUtc = new Date(expiresAt).toISOString();
+1664:     clearExtraction();
+1665:     activeExtraction = { id, createdAtUtc, expiresAtUtc, expiresAt, identity: adapted.identity,
+1666:         page, records: prepared.records, sourceRecordCount: prepared.sourceRecordCount };
+1667:     extractionExpiryTimer = setTimeout(() => {
+1668:         if (activeExtraction?.id === id) clearExtraction();
+1669:     }, EXTRACTION_LIFETIME_MS);
+1670:     return { success: true, extractionId: id, identity: adapted.identity, xmlComplete: true,
+1671:         xmlLengthChars: adapted.reportedXmlLengthChars, xmlSchema: "xs2013", pageInfo: "piBasic",
+1672:         audit: { status: audit.status, sourceElementCount: audit.sourceElementCount,
+1673:             representedElementCount: audit.representedElementCount, missingElements: audit.missingElements,
+1674:             unexpectedElements: audit.unexpectedElements, duplicateRepresentations: audit.duplicateRepresentations,
+1675:             attributeDiscrepancies: audit.attributeDiscrepancies, orderingDiscrepancies: audit.orderingDiscrepancies,
+1676:             nativeTextRunDiscrepancies: audit.nativeTextRunDiscrepancies, ocrDiscrepancies: audit.ocrDiscrepancies,
+1677:             parentDiscrepancies: audit.parentDiscrepancies, sourceLocationDiscrepancies: audit.sourceLocationDiscrepancies,
+1678:             tableDiscrepancies: audit.tableDiscrepancies, unknownDiscrepancies: audit.unknownDiscrepancies,
+1679:             unresolvedObjectIdentities: audit.unresolvedObjectIdentities,
+1680:             unresolvedOcrAssociations: audit.unresolvedOcrAssociations, rootIdentity: audit.rootIdentity },
+1681:         counts: { nativeText: audit.nativeBodyTCount, paragraphs: audit.paragraphCount,
+1682:             tables: audit.tables, rows: audit.rows, cells: audit.cells, columns: audit.columns,
+1683:             images: audit.images, ocrRecords: audit.ocrData, ocrText: audit.ocrText,
+1684:             unknownElements: audit.unknownElementCount },
+1685:         createdAtUtc, expiresAtUtc, snapshotLifetimeMinutes: EXTRACTION_LIFETIME_MS / 60000,
+1686:         storage: "in-memory", chunking: { maximumChunkSize: MAX_CHUNK_SIZE,
+1687:             maximumResultChars: EXTRACTION_MAX_CHUNK_CHARS, sourceRecordCount: prepared.sourceRecordCount,
+1688:             totalRecords: prepared.records.length, totalChunksAtMaximum: countExtractChunks(prepared.records), nextOffset: 0 },
+1689:         limitations: ["OneNote XML subset; DTDs unsupported.", "Merged-cell semantics are not interpreted.",
+1690:             "Readable text is derived; original XML ranges and lexical data are authoritative.",
+1691:             "No image binaries or OCR execution. OCR accuracy and completeness are not verified.",
+1692:             "A new successful extraction replaces the active snapshot; a restart clears it.",
+1693:             "Chunk offsets count transport records, including fragments. Concatenate fragments by partIndex and JSON.parse to recover an oversized record.",
+1694:             "Reconstruct XML by placing openRaw, closeRaw and lexical raw at their UTF-16 source ranges."],
+1695:         ...(adapted.diagnostics ? { diagnostics: adapted.diagnostics } : {}) };
+1696: }
+1697: 
+1698: function countExtractChunks(records: ExtractRecord[]): number {
+1699:     let chunks = 0, size = 4096, count = 0;
+1700:     for (const record of records) {
+1701:         const length = JSON.stringify(record).length + 1;
+1702:         if (count === MAX_CHUNK_SIZE || size + length > EXTRACTION_MAX_CHUNK_CHARS) {
+1703:             size = 4096;
+1704:             count = 0;
+1705:         }
+1706:         if (count === 0) chunks++;
+1707:         count++;
+1708:         size += length;
+1709:     }
+1710:     return chunks;
+1711: }
+1712: 
+1713: function getExtractChunk(args: Record<string, unknown>): Record<string, unknown> {
+1714:     if (Object.keys(args).some((k) => !["extractionId", "offset", "limit"].includes(k)) ||
+1715:         typeof args.extractionId !== "string" || !args.extractionId ||
+1716:         typeof args.offset !== "number" || !Number.isSafeInteger(args.offset) || args.offset < 0 ||
+1717:         typeof args.limit !== "number" || !Number.isSafeInteger(args.limit) || args.limit < 1 || args.limit > MAX_CHUNK_SIZE) {
+1718:         return extractionFailure("invalid-arguments", "Provide extractionId, a non-negative offset and a limit from 1 to 50.");
+1719:     }
+1720:     if (!activeExtraction) return extractionFailure("no-snapshot", "No active extraction snapshot.");
+1721:     if (Date.now() >= activeExtraction.expiresAt) {
+1722:         clearExtraction();
+1723:         return extractionFailure("expired", "The extraction snapshot has expired.");
+1724:     }
+1725:     const s = activeExtraction;
+1726:     if (args.extractionId !== s.id) return extractionFailure("wrong-id", "extractionId does not match the active snapshot.");
+1727:     if (args.offset >= s.records.length) return extractionFailure("invalid-offset", "offset is outside the extraction snapshot.");
+1728:     const records: ExtractRecord[] = [];
+1729:     let chars = 4096;
+1730:     for (let i = args.offset; i < s.records.length && records.length < args.limit; i++) {
+1731:         const record = s.records[i], length = JSON.stringify(record).length + 1;
+1732:         if (chars + length > EXTRACTION_MAX_CHUNK_CHARS) break;
+1733:         records.push(record);
+1734:         chars += length;
+1735:     }
+1736:     if (!records.length) return extractionFailure("oversized-record", "A transport record exceeds the response limit.",
+1737:         { sourceIndex: s.records[args.offset].sourceIndex, offset: args.offset });
+1738:     const next = args.offset + records.length, hasMore = next < s.records.length;
+1739:     return { success: true, extractionId: s.id, createdAtUtc: s.createdAtUtc, expiresAtUtc: s.expiresAtUtc,
+1740:         identity: s.identity, offset: args.offset, requestedLimit: args.limit, returnedCount: records.length,
+1741:         totalRecords: s.records.length, sourceRecordCount: s.sourceRecordCount,
+1742:         hasMore, nextOffset: hasMore ? next : null, records };
+1743: }
+1744: 
+1745: const EXTRACT_TOOL = {
+1746:     name: "extract_onenote_page",
+1747:     description: "Read one page into an audited, ordered in-memory extraction snapshot. Refreshes hierarchy metadata if needed to verify parent identities. Returns a summary.",
+1748:     inputSchema: { type: "object", properties: {
+1749:         pageId: { type: "string", minLength: 1, maxLength: 256, pattern: PAGE_ID_PATTERN.source },
+1750:     }, required: ["pageId"], additionalProperties: false },
+1751: };
+1752: const EXTRACT_CHUNK_TOOL = {
+1753:     name: "get_onenote_page_extract_chunk",
+1754:     description: "Read ordered source records from the active page extraction snapshot. Oversized records are returned as numbered JSON fragments.",
+1755:     inputSchema: { type: "object", properties: {
+1756:         extractionId: { type: "string", minLength: 1 },
+1757:         offset: { type: "integer", minimum: 0 },
+1758:         limit: { type: "integer", minimum: 1, maximum: MAX_CHUNK_SIZE },
+1759:     }, required: ["extractionId", "offset", "limit"], additionalProperties: false },
+1760: };
+1761: 
+1762: // -----------------------------------------------------------------------------
+1763: // Dual-scope merge and audit.
+1764: // -----------------------------------------------------------------------------
+1765: 
+1766: function nodeKey(node: HierarchyNode): string | null {
+1767:     if (!node.id) return null;
+1768:     return `${node.type}|${node.id}`;
+1769: }
+1770: 
+1771: function countByType(nodes: HierarchyNode[]) {
+1772:     const counts: Record<NodeType, number> = {
+1773:         Notebook: 0,
+1774:         SectionGroup: 0,
+1775:         Section: 0,
+1776:         Page: 0,
+1777:         UnfiledNotes: 0,
+1778:         OpenSections: 0,
+1779:     };
+1780:     for (const node of nodes) counts[node.type]++;
+1781:     return counts;
+1782: }
+1783: 
+1784: function mergeInventory(raw: RawInventory) {
+1785:     const sectionScope = raw.scopeResults!.hsSections;
+1786:     const pageScope = raw.scopeResults!.hsPages;
+1787:     const merged = new Map<string, HierarchyNode>();
+1788:     const unkeyed: HierarchyNode[] = [];
+1789:     const conflicts: Record<string, unknown>[] = [];
+1790: 
+1791:     const addScope = (scope: ScopeInventory) => {
+1792:         for (const incoming of scope.nodes) {
+1793:             const key = nodeKey(incoming);
+1794:             if (key === null) {
+1795:                 // Missing IDs cannot be safely deduplicated across independent scopes.
+1796:                 unkeyed.push(incoming);
+1797:                 continue;
+1798:             }
+1799: 
+1800:             const existing = merged.get(key);
+1801:             if (!existing) {
+1802:                 merged.set(key, { ...incoming });
+1803:                 continue;
+1804:             }
+1805: 
+1806:             const differingFields: (keyof HierarchyNode)[] = [];
+1807:             const fieldsToCompare: (keyof HierarchyNode)[] = [
+1808:                 "name", "displayName", "parentId", "parentType", "parentName",
+1809:                 "notebookId", "notebookName", "lastModifiedTime",
+1810:                 "dateTime", "pageLevel", "isSubPage",
+1811:                 "areAllPagesAvailable", "encrypted", "locked",
+1812:                 "readOnly", "isDeletedPages",
+1813:             ];
+1814: 
+1815:             for (const field of fieldsToCompare) {
+1816:                 if (existing[field] !== incoming[field]) differingFields.push(field);
+1817:             }
+1818: 
+1819:             if (differingFields.length > 0) {
+1820:                 conflicts.push({
+1821:                     type: incoming.type,
+1822:                     id: incoming.id,
+1823:                     differingFields,
+1824:                     hsSectionsValue: Object.fromEntries(
+1825:                         differingFields.map((field) => [field, existing[field]]),
+1826:                     ),
+1827:                     hsPagesValue: Object.fromEntries(
+1828:                         differingFields.map((field) => [field, incoming[field]]),
+1829:                     ),
+1830:                 });
+1831:             }
+1832:         }
+1833:     };
+1834: 
+1835:     // Use hsSections first so section inventory is the preferred structural baseline.
+1836:     addScope(sectionScope);
+1837:     addScope(pageScope);
+1838: 
+1839:     const mergedNodes = [...merged.values(), ...unkeyed];
+1840: 
+1841:     const sectionIds = (nodes: HierarchyNode[]) => new Set(
+1842:         nodes.filter((node) => node.type === "Section" && node.id).map((node) => node.id!),
+1843:     );
+1844:     const sectionsInSectionsScope = sectionIds(sectionScope.nodes);
+1845:     const sectionsInPagesScope = sectionIds(pageScope.nodes);
+1846: 
+1847:     const onlySectionsScope = [...sectionsInSectionsScope].filter(
+1848:         (id) => !sectionsInPagesScope.has(id),
+1849:     );
+1850:     const onlyPagesScope = [...sectionsInPagesScope].filter(
+1851:         (id) => !sectionsInSectionsScope.has(id),
+1852:     );
+1853: 
+1854:     const counts = countByType(mergedNodes);
+1855:     const sectionCounts = countByType(sectionScope.nodes);
+1856:     const pageCounts = countByType(pageScope.nodes);
+1857: 
+1858:     const unknownMap = new Map<string, { name: string; countHsSections: number; countHsPages: number }>();
+1859:     for (const item of sectionScope.unknownNodeTypes) {
+1860:         const current = unknownMap.get(item.name) ?? {
+1861:             name: item.name, countHsSections: 0, countHsPages: 0,
+1862:         };
+1863:         current.countHsSections += item.count;
+1864:         unknownMap.set(item.name, current);
+1865:     }
+1866:     for (const item of pageScope.unknownNodeTypes) {
+1867:         const current = unknownMap.get(item.name) ?? {
+1868:             name: item.name, countHsSections: 0, countHsPages: 0,
+1869:         };
+1870:         current.countHsPages += item.count;
+1871:         unknownMap.set(item.name, current);
+1872:     }
+1873: 
+1874:     const unknownNodeTypes: UnknownNodeType[] = [...unknownMap.values()]
+1875:         .map((item) => ({
+1876:             ...item,
+1877:             totalOccurrences: item.countHsSections + item.countHsPages,
+1878:         }))
+1879:         .sort((a, b) => a.name.localeCompare(b.name));
+1880: 
+1881:     const missingIdCount = mergedNodes.filter((node) => !node.id).length;
+1882:     const missingNameCount = mergedNodes.filter((node) =>
+1883:         !node.isSpecialContainer && !node.name
+1884:     ).length;
+1885:     const identityUnverifiedCount = unkeyed.length;
+1886: 
+1887:     return {
+1888:         nodes: mergedNodes,
+1889:         counts,
+1890:         sectionCounts,
+1891:         pageCounts,
+1892:         unknownNodeTypes,
+1893:         conflicts,
+1894:         missingIdCount,
+1895:         missingNameCount,
+1896:         identityUnverifiedCount,
+1897:         scopeComparison: {
+1898:             hsSectionsNodeCounts: sectionCounts,
+1899:             hsPagesNodeCounts: pageCounts,
+1900:             sectionCountHsSections: sectionCounts.Section,
+1901:             sectionCountHsPages: pageCounts.Section,
+1902:             sectionIdsOnlyInHsSectionsScopeCount: onlySectionsScope.length,
+1903:             sectionIdsOnlyInHsPagesScopeCount: onlyPagesScope.length,
+1904:             sectionIdsOnlyInHsSectionsScope: onlySectionsScope,
+1905:             sectionIdsOnlyInHsPagesScope: onlyPagesScope,
+1906:             commonSectionIdCount: sectionsInSectionsScope.size - onlySectionsScope.length,
+1907:             metadataConflictCount: conflicts.length,
+1908:             hsSectionsMissingIdCount: sectionScope.missingIdCount,
+1909:             hsPagesMissingIdCount: pageScope.missingIdCount,
+1910:             hsSectionsMissingNameCount: sectionScope.missingNameCount,
+1911:             hsPagesMissingNameCount: pageScope.missingNameCount,
+1912:         },
+1913:     };
+1914: }
+1915: 
+1916: // -----------------------------------------------------------------------------
+1917: // Tool 2: create an in-memory, chunkable hierarchy snapshot.
+1918: // -----------------------------------------------------------------------------
+1919: 
+1920: async function inventoryOnenoteHierarchy(): Promise<InventorySummary | Record<string, unknown>> {
+1921:     // A new inventory replaces the previous in-memory snapshot.
+1922:     activeSnapshot = null;
+1923: 
+1924:     const execution = await runPowerShell(INVENTORY_SCRIPT);
+1925:     if (!execution.success) {
+1926:         const failed = inventoryFailure(
+1927:             execution.errorMessage ?? "PowerShell hierarchy inventory failed.",
+1928:             execution.timedOut ? "timeout" : undefined,
+1929:         );
+1930:         if (execution.stderr.trim()) failed.diagnostics = execution.stderr;
+1931:         return failed;
+1932:     }
+1933: 
+1934:     let parsed: unknown;
+1935:     try {
+1936:         parsed = JSON.parse(execution.stdout.trim());
+1937:     } catch {
+1938:         const failed = inventoryFailure("PowerShell returned invalid hierarchy JSON.");
+1939:         if (execution.stderr.trim()) failed.diagnostics = execution.stderr;
+1940:         return failed;
+1941:     }
+1942: 
+1943:     if (!isRawInventory(parsed)) {
+1944:         const failed = inventoryFailure(
+1945:             isRecord(parsed) && isRecord(parsed.error) && typeof parsed.error.description === "string"
+1946:                 ? parsed.error.description
+1947:                 : "Invalid dual-scope hierarchy inventory result.",
+1948:         );
+1949:         if (execution.stderr.trim()) failed.diagnostics = execution.stderr;
+1950:         return failed;
+1951:     }
+1952: 
+1953:     const merged = mergeInventory(parsed);
+1954:     const createdAt = Date.now();
+1955:     const expiresAt = createdAt + SNAPSHOT_LIFETIME_MS;
+1956:     const inventoryId = crypto.randomUUID();
+1957:     const createdAtUtc = new Date(createdAt).toISOString();
+1958:     const expiresAtUtc = new Date(expiresAt).toISOString();
+1959:     const totalNodeCount = merged.nodes.length;
+1960:     const totalChunks = Math.ceil(totalNodeCount / DEFAULT_CHUNK_SIZE);
+1961: 
+1962:     const summary: Omit<InventorySummary, "diagnostics"> = {
+1963:         success: true,
+1964:         inventoryId,
+1965:         createdAtUtc,
+1966:         expiresAtUtc,
+1967:         snapshotLifetimeMinutes: SNAPSHOT_LIFETIME_MS / 60000,
+1968:         storage: "in-memory",
+1969:         captureStartedAtUtc: parsed.captureStartedAtUtc,
+1970:         captureCompletedAtUtc: parsed.captureCompletedAtUtc,
+1971:         notebookCount: merged.counts.Notebook,
+1972:         sectionGroupCount: merged.counts.SectionGroup,
+1973:         sectionCount: merged.counts.Section,
+1974:         pageCount: merged.counts.Page,
+1975:         specialContainerCount: merged.counts.UnfiledNotes + merged.counts.OpenSections,
+1976:         totalNodeCount,
+1977:         missingIdCount: merged.missingIdCount,
+1978:         missingNameCount: merged.missingNameCount,
+1979:         identityUnverifiedCount: merged.identityUnverifiedCount,
+1980:         metadataConflictCount: merged.conflicts.length,
+1981:         metadataConflicts: merged.conflicts.slice(0, 25),
+1982:         unknownNodeTypes: merged.unknownNodeTypes,
+1983:         scopeComparison: merged.scopeComparison,
+1984:         chunking: {
+1985:             chunkSize: DEFAULT_CHUNK_SIZE,
+1986:             maximumChunkSize: MAX_CHUNK_SIZE,
+1987:             totalChunks,
+1988:             nextOffset: 0,
+1989:         },
+1990:         note: "Nodes are held in memory by this MCP process for 120 minutes. A server restart or a new inventory replaces this snapshot. Retrieve nodes with get_onenote_hierarchy_chunk. No page contents or attachments were retrieved.",
+1991:     };
+1992: 
+1993:     activeSnapshot = {
+1994:         inventoryId,
+1995:         createdAtUtc,
+1996:         expiresAtUnixMs: expiresAt,
+1997:         expiresAtUtc,
+1998:         nodes: merged.nodes,
+1999:         summary,
+2000:     };
+2001: 
+2002:     return execution.stderr.trim()
+2003:         ? { ...summary, diagnostics: execution.stderr }
+2004:         : summary;
+2005: }
+2006: 
+2007: // -----------------------------------------------------------------------------
+2008: // Tool 3: retrieve a chunk from the current in-memory snapshot.
+2009: // -----------------------------------------------------------------------------
+2010: 
+2011: function getOnenoteHierarchyChunk(args: Record<string, unknown>): Record<string, unknown> {
+2012:     const allowed = new Set(["inventoryId", "offset", "limit"]);
+2013:     if (Object.keys(args).some((key) => !allowed.has(key))) {
+2014:         return { success: false, error: "Unexpected chunk argument." };
+2015:     }
+2016: 
+2017:     if (typeof args.inventoryId !== "string" || args.inventoryId.length === 0) {
+2018:         return { success: false, error: "inventoryId must be a non-empty string." };
+2019:     }
+2020:     if (typeof args.offset !== "number" || !Number.isSafeInteger(args.offset) || args.offset < 0) {
+2021:         return { success: false, error: "offset must be a non-negative integer." };
+2022:     }
+2023:     if (typeof args.limit !== "number" || !Number.isSafeInteger(args.limit) || args.limit < 1 || args.limit > MAX_CHUNK_SIZE) {
+2024:         return { success: false, error: `limit must be an integer between 1 and ${MAX_CHUNK_SIZE}.` };
+2025:     }
+2026: 
+2027:     if (!activeSnapshot || Date.now() >= activeSnapshot.expiresAtUnixMs) {
+2028:         activeSnapshot = null;
+2029:         return {
+2030:             success: false,
+2031:             error: "No active hierarchy snapshot. Run inventory_onenote_hierarchy again.",
+2032:         };
+2033:     }
+2034: 
+2035:     if (args.inventoryId !== activeSnapshot.inventoryId) {
+2036:         return {
+2037:             success: false,
+2038:             error: "inventoryId does not match the active snapshot. Run inventory_onenote_hierarchy again.",
+2039:         };
+2040:     }
+2041: 
+2042:     const totalNodes = activeSnapshot.nodes.length;
+2043:     if (args.offset > totalNodes) {
+2044:         return {
+2045:             success: false,
+2046:             error: `offset exceeds totalNodeCount (${totalNodes}).`,
+2047:         };
+2048:     }
+2049: 
+2050:     const nodes = activeSnapshot.nodes.slice(args.offset, args.offset + args.limit);
+2051:     const nextOffset = args.offset + nodes.length;
+2052:     const hasMore = nextOffset < totalNodes;
+2053: 
+2054:     return {
+2055:         success: true,
+2056:         inventoryId: activeSnapshot.inventoryId,
+2057:         createdAtUtc: activeSnapshot.createdAtUtc,
+2058:         expiresAtUtc: activeSnapshot.expiresAtUtc,
+2059:         offset: args.offset,
+2060:         requestedLimit: args.limit,
+2061:         returnedCount: nodes.length,
+2062:         totalNodeCount: totalNodes,
+2063:         hasMore,
+2064:         nextOffset: hasMore ? nextOffset : null,
+2065:         nodes,
+2066:     };
+2067: }
+2068: 
+2069: // -----------------------------------------------------------------------------
+2070: // MCP tool definitions.
+2071: // -----------------------------------------------------------------------------
+2072: 
+2073: const DIAGNOSTIC_TOOL = {
+2074:     name: "diagnose_onenote_com",
+2075:     description: "Read-only OneNote COM diagnostic that lists notebook names.",
+2076:     inputSchema: {
+2077:         type: "object",
+2078:         properties: {},
+2079:         additionalProperties: false,
+2080:     },
+2081: };
+2082: 
+2083: const INVENTORY_TOOL = {
+2084:     name: "inventory_onenote_hierarchy",
+2085:     description:
+2086:         "Creates a read-only dual-scope OneNote hierarchy snapshot using hsSections and hsPages. " +
+2087:         "Returns counts, scope reconciliation, and an inventory ID. Does not retrieve page contents.",
+2088:     inputSchema: {
+2089:         type: "object",
+2090:         properties: {},
+2091:         additionalProperties: false,
+2092:     },
+2093: };
+2094: 
+2095: const CHUNK_TOOL = {
+2096:     name: "get_onenote_hierarchy_chunk",
+2097:     description:
+2098:         "Returns up to 50 hierarchy nodes from the active in-memory inventory snapshot. " +
+2099:         "Does not call OneNote COM or retrieve page contents.",
+2100:     inputSchema: {
+2101:         type: "object",
+2102:         properties: {
+2103:             inventoryId: { type: "string", minLength: 1 },
+2104:             offset: { type: "integer", minimum: 0 },
+2105:             limit: { type: "integer", minimum: 1, maximum: MAX_CHUNK_SIZE },
+2106:         },
+2107:         required: ["inventoryId", "offset", "limit"],
+2108:         additionalProperties: false,
+2109:     },
+2110: };
+2111: 
+2112: const PAGE_CONTENT_TOOL = {
+2113:     name: "get_onenote_page_content",
+2114:     description:
+2115:         "Read-only retrieval of one OneNote page as complete xs2013 piBasic XML within the response limit. " +
+2116:         "Does not retrieve binary attachments or embed binary image and ink data.",
+2117:     inputSchema: {
+2118:         type: "object",
+2119:         properties: {
+2120:             pageId: { type: "string", minLength: 1, maxLength: 256, pattern: PAGE_ID_PATTERN.source },
+2121:         },
+2122:         required: ["pageId"],
+2123:         additionalProperties: false,
+2124:     },
+2125: };
+2126: 
+2127: const TOOLS = [DIAGNOSTIC_TOOL, INVENTORY_TOOL, CHUNK_TOOL, PAGE_CONTENT_TOOL, EXTRACT_TOOL, EXTRACT_CHUNK_TOOL];
+2128: const SUPPORTED_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+2129: const encoder = new TextEncoder();
+2130: 
+2131: // -----------------------------------------------------------------------------
+2132: // MCP STDIO transport.
+2133: // -----------------------------------------------------------------------------
+2134: 
+2135: async function send(message: unknown): Promise<void> {
+2136:     const bytes = encoder.encode(JSON.stringify(message) + "\n");
+2137:     let offset = 0;
+2138:     while (offset < bytes.length) {
+2139:         offset += await Deno.stdout.write(bytes.subarray(offset));
+2140:     }
+2141: }
+2142: 
+2143: async function respond(id: string | number | null, result: unknown): Promise<void> {
+2144:     await send({ jsonrpc: "2.0", id, result });
+2145: }
+2146: 
+2147: async function rpcError(id: string | number | null, code: number, message: string): Promise<void> {
+2148:     await send({ jsonrpc: "2.0", id, error: { code, message } });
+2149: }
+2150: 
+2151: function isEmptyArguments(value: unknown): boolean {
+2152:     return value === undefined || (isRecord(value) && Object.keys(value).length === 0);
+2153: }
+2154: 
+2155: // -----------------------------------------------------------------------------
+2156: // MCP request dispatcher.
+2157: // -----------------------------------------------------------------------------
+2158: 
+2159: async function handleLine(line: string): Promise<void> {
+2160:     let request: unknown;
+2161:     try {
+2162:         request = JSON.parse(line);
+2163:     } catch {
+2164:         await rpcError(null, -32700, "Parse error");
+2165:         return;
+2166:     }
+2167: 
+2168:     if (
+2169:         !isRecord(request) ||
+2170:         request.jsonrpc !== "2.0" ||
+2171:         typeof request.method !== "string" ||
+2172:         (
+2173:             "id" in request &&
+2174:             typeof request.id !== "string" &&
+2175:             !(typeof request.id === "number" && Number.isFinite(request.id))
+2176:         )
+2177:     ) {
+2178:         await rpcError(null, -32600, "Invalid request");
+2179:         return;
+2180:     }
+2181: 
+2182:     // Notifications receive no response.
+2183:     if (!("id" in request)) return;
+2184: 
+2185:     const id = request.id as string | number;
+2186:     const params = request.params;
+2187: 
+2188:     switch (request.method) {
+2189:         case "initialize": {
+2190:             if (!isRecord(params) || typeof params.protocolVersion !== "string") {
+2191:                 await rpcError(id, -32602, "Invalid initialization parameters");
+2192:                 return;
+2193:             }
+2194:             const version = SUPPORTED_VERSIONS.includes(params.protocolVersion)
+2195:                 ? params.protocolVersion
+2196:                 : SUPPORTED_VERSIONS[0];
+2197:             await respond(id, {
+2198:                 protocolVersion: version,
+2199:                 capabilities: { tools: {} },
+2200:                 serverInfo: {
+2201:                     name: "local-onenote-mcp-search-bridge",
+2202:                     version: "0.7.0",
+2203:                 },
+2204:             });
+2205:             return;
+2206:         }
+2207: 
+2208:         case "ping":
+2209:             await respond(id, {});
+2210:             return;
+2211: 
+2212:         case "tools/list":
+2213:         case "resources/list":
+2214:         case "resources/templates/list":
+2215:         case "prompts/list": {
+2216:             if (!isListParams(params)) {
+2217:                 await rpcError(id, -32602, "Invalid list parameters");
+2218:                 return;
+2219:             }
+2220:             if (request.method === "tools/list") {
+2221:                 await respond(id, { tools: TOOLS });
+2222:             } else if (request.method === "resources/list") {
+2223:                 await respond(id, { resources: [] });
+2224:             } else if (request.method === "resources/templates/list") {
+2225:                 await respond(id, { resourceTemplates: [] });
+2226:             } else {
+2227:                 await respond(id, { prompts: [] });
+2228:             }
+2229:             return;
+2230:         }
+2231: 
+2232:         case "tools/call": {
+2233:             if (!isRecord(params) || typeof params.name !== "string") {
+2234:                 await rpcError(id, -32602, "Invalid tool call parameters");
+2235:                 return;
+2236:             }
+2237: 
+2238:             const args = params.arguments;
+2239:             let result: unknown;
+2240: 
+2241:             if (params.name === DIAGNOSTIC_TOOL.name) {
+2242:                 if (!isEmptyArguments(args)) {
+2243:                     await rpcError(id, -32602, "diagnose_onenote_com accepts no arguments");
+2244:                     return;
+2245:                 }
+2246:                 result = await diagnose();
+2247:             } else if (params.name === INVENTORY_TOOL.name) {
+2248:                 if (!isEmptyArguments(args)) {
+2249:                     await rpcError(id, -32602, "inventory_onenote_hierarchy accepts no arguments");
+2250:                     return;
+2251:                 }
+2252:                 result = await inventoryOnenoteHierarchy();
+2253:             } else if (params.name === CHUNK_TOOL.name) {
+2254:                 if (!isRecord(args)) {
+2255:                     await rpcError(id, -32602, "get_onenote_hierarchy_chunk requires an argument object");
+2256:                     return;
+2257:                 }
+2258:                 result = getOnenoteHierarchyChunk(args);
+2259:             } else if (params.name === EXTRACT_TOOL.name) {
+2260:                 if (!isRecord(args) || Object.keys(args).length !== 1 ||
+2261:                     typeof args.pageId !== "string" || args.pageId.length > 256 ||
+2262:                     args.pageId.trim() !== args.pageId || !PAGE_ID_PATTERN.test(args.pageId)) {
+2263:                     await rpcError(id, -32602, "extract_onenote_page requires exactly one valid pageId.");
+2264:                     return;
+2265:                 }
+2266:                 result = await extractOnenotePage(args.pageId);
+2267:             } else if (params.name === EXTRACT_CHUNK_TOOL.name) {
+2268:                 if (!isRecord(args)) {
+2269:                     await rpcError(id, -32602, "get_onenote_page_extract_chunk requires an argument object");
+2270:                     return;
+2271:                 }
+2272:                 result = getExtractChunk(args);
+2273:             } else if (params.name === PAGE_CONTENT_TOOL.name) {
+2274:                 if (!isRecord(args) || Object.keys(args).length !== 1 ||
+2275:                     typeof args.pageId !== "string" || args.pageId.length > 256 ||
+2276:                     args.pageId.trim() !== args.pageId || !PAGE_ID_PATTERN.test(args.pageId)) {
+2277:                     await rpcError(id, -32602, "get_onenote_page_content requires exactly one valid pageId.");
+2278:                     return;
+2279:                 }
+2280:                 result = await getOnenotePageContent(args.pageId);
+2281:             } else {
+2282:                 await rpcError(id, -32602, "Unknown tool: " + params.name);
+2283:                 return;
+2284:             }
+2285: 
+2286:             const succeeded = isRecord(result) && result.success === true;
+2287:             await respond(id, {
+2288:                 content: [{ type: "text", text: JSON.stringify(result) }],
+2289:                 isError: !succeeded,
+2290:             });
+2291:             return;
+2292:         }
+2293: 
+2294:         default: {
+2295:             await Deno.stderr.write(
+2296:                 encoder.encode("Unsupported MCP method: " + request.method + "\n"),
+2297:             );
+2298:             await rpcError(id, -32601, "Method not found");
+2299:             return;
+2300:         }
+2301:     }
+2302: }
+2303: 
+2304: // -----------------------------------------------------------------------------
+2305: // STDIO main loop.
+[Output truncated. Continue reading with offset: 2306]
+
+---
+
+## Assistant
+
+_Thinking:_
+
+We have enough. User asked not run commands; reading okay, but we shouldn't mention too much. Need produce full corrected plan in specific format distinguishing 6 categories. Must not omit any requirement. Need meticulously incorporate.
+
+We need think through plan accuracy, potential issues. The fixed XML fixture structure and expected audit counts. Let's simulate likely detail to ensure plan specifies exact fixture, tests. Need include deno test imports assert from std? Existing tests avoid std, likely extraction_test should only import adaptPageContent plus Deno built-in assertions could use custom? User says "Both tests must import only adaptPageContent from the new module." Could import asserts from jsr? --cached-only maybe no cached? Existing identity uses local assertions. Need plan likely say local deepEqual/assert helpers to avoid extra module imports; but test file can import Deno standard? Scope says both tests import only adaptPageContent from new module, likely means don't import auditPage; can use `jsr:@std/assert` if cached? But no-lock and cached-only potentially cached? Better no external import, local assertions with `if` throws, Deno.test. Existing style. We can propose using `import { adaptPageContent } from "../src/onenote_extraction.ts";` and local assertion helpers. No other production-module import. They don't prohibit test utilities. Could use built-in `import ...` only. To keep no dependencies, local helper.
+
+Need ensure input fixture identity exactly valid. Could use constants from identity_test, but no cross-test import likely avoid. Must specify valid synthetic notebook identity. Construct:
+
+NOTEBOOK_ID = "{00000000-0000-4000-8000-000000000001}"
+SECTION_ID = "{abcdef02-2345-4abc-8def-0123456789ab}"
+PAGE_ID = "{abcdef03-2345-4abc-8def-0123456789ab}"
+
+identity:
+{
+ pageId: PAGE_ID,
+ pageTitle: "Synthetic Page",
+ sectionId: SECTION_ID,
+ sectionName: "Synthetic Section",
+ notebookId: NOTEBOOK_ID,
+ notebookName: "Synthetic Notebook",
+ containerType: "Notebook",
+ isUnfiled: false,
+ ancestry: [
+  {type:"Section", id:SECTION_ID, name:"Synthetic Section", parentType:"Notebook", parentId:NOTEBOOK_ID, notebookId:NOTEBOOK_ID},
+  {type:"Notebook", id:NOTEBOOK_ID, name:"Synthetic Notebook", parentType:"Root", parentId:null, notebookId:NOTEBOOK_ID},
+ ],
+}
+
+Valid.
+
+XML fixture eight elements names. Need XML namespace ensure default namespace? For localName T and namespace URI. Structure:
+
+<Page xmlns="http://schemas.microsoft.com/office/onenote/2013/onenote" ID="{...}">
+  <Title>
+    <OE>
+      <T>Title</T>
+    </OE>
+  </Title>
+  <Outline>
+    <OEChildren>
+      <OE>
+        <T>Body</T>
+      </OE>
+    </OEChildren>
+  </Outline>
+</Page>
+
+Exactly 8 elements: Page, Title, OE, T, Outline, OEChildren, OE, T. Note whitespace text nodes don't count. Title TextRun has "Title" and body "Body", length 4, nativeTextChars 4. If XML includes attributes, attributes don't count. root ID attribute optional, can match page ID for rootIdentity `matched` maybe. But no requirement root ID. Including ID makes root identity matched. Yet source distribution only 8. Could choose root ID. Need no extra elements. `Page` has ID attr synthetic. Fine.
+
+Audit details:
+sourceElementCount 8; represented 8.
+distribution key "{http://schemas.microsoft.com/office/onenote/2013/onenote}T" === 2. Source and represented deep equal. Exactly 2 semantic TextRuns represented roles title/body. How to access tree? Adapter result has page.document and root. Extract tree includes objects with `kind`, `role`; `page.nativeTextRuns` body only. To assert role distribution, traverse `page.document` recursively, filtering `kind === "TextRun"`. Since `page.titles` only Title elements, not TextRuns. Could use `page.document` recursion. Need tests avoid importing extractor private helpers. Implement local traversal. There may be duplicates? actual tree each element once. Collect TextRuns.
+
+Test 1 should also assert adapter.state "complete", audit.status "pass". Plus counts. Name distributions agreement. Exactly two TextRun nodes roles title & body. Ensure count by role. Could assert roles deepEqual ["title","body"] in source order. Body accessible. Maybe test 1 doesn't require nativeTextRuns checks except semantic role; test 2 covers native details.
+
+Test 2:
+- nativeBodyTCount 1; extractedTextRunCount 1; page.nativeTextRuns.length 1.
+- title TextRun excluded native and paragraphs. Find all semantic TextRuns from treeby role. assert title node not included page.nativeTextRuns, body included.
+- title run excluded paragraphs: paragraphs each has runs array; assert no paragraph.runs includes title; maybe title remains in tree.
+- exactly one body paragraph
+- paragraph orphan false; readableText "Body"
+- body TextRun readableText "Body"
+- nativeTextChars 4
+- title remains represented in tree. Test 1 asserts role count, test 2 maybe explicit title present after counts. Requirement "title remains represented in extracted tree. Do not remove it to make counts pass." We can assert both roles exist in test2 or rely test1. Include test2 explicit presence of title TextRun in tree with readableText "Title" and `page.paragraphs` doesn't contain it. Need ensure title's `readableText` "Title". Not required exact but good.
+
+Important: Paragraph's orphan. Body TextRun parent owner is OE inside Outline, so parent != run, orphan false. Good.
+
+Adapter behavior: It clones identity and overlays pageTitle from page content. It returns identity page pageTitle. Audit. Test adapter result state complete, status complete, audit. `adaptPageContent` accepts envelope content. Input result `rawXmlIncluded: true, xmlLengthChars: PAGE_XML.length, rawXml: PAGE_XML`. Envelope isError false. JSON stringify result. Since result success true and isError false, check `envelopeError !== undefined && envelopeError === value.success` => false !== true so okay.
+
+Potential test helper freshness: Since `adaptPageContent` pure and no snapshots, each test can call helper. No process etc.
+
+Module migration: Copy complete implementation inside IIFE, excluding wrapper. Need exact mechanism to avoid behavior changes. The IIFE currently begins line 890 and ends 1550. Move content lines 891-1549? Includes comments, constants, functions. Remove wrapper and IIFE var. New module imports `onenoteValidIdentity` and exports only `adaptPageContent` at bottom via `export { adaptPageContent };` or declaration export. User says module import exact and export only adapt. We need plan describe no other exports. In server import `adaptPageContent` from "./onenote_extraction.ts"; remove `onenoteValidIdentity` from server identity import and keep `onenoteResolveIdentity`. Check whether `onenoteValidIdentity` used elsewhere in server outside IIFE. Need search conceptually. It might be only IIFE. We can use grep? Already read maybe only lines 17, 1154, 1493. We can answer from source. It's only extraction IIFE likely. If import unused after move noUnused? remove. Keep onenoteResolveIdentity. New import exact.
+
+Potential duplicate constants names in extraction module vs server? New module standalone, okay. Need ensure module no Deno APIs etc.
+
+Server snapshot preserve. Exact `EXTRACTION_LIFETIME_MS = 120 * 60 * 1000`. Extract call change line 1651. Keep extraction snapshot implementation lines unchanged. Keep `import.meta.main` guard. Need mention no snapshot code moved. Also module import safety: new module top-level constants/functions only, no side effects; import into server before main guard doesn't start. Current server import itself only defines and guard bottom. Need read bottom guard? Not necessary, known. Must not alter.
+
+Permissions: Manual additions. Existing `opencode.json` couldn't read due permissions, but user supplies. We need state manual prerequisite, not action by implementer. We can state they must be added by user before implementation because currently lacking. They specifically say do not edit opencode.json yourself. In plan, distinguish manual prerequisites. Need list all six entries exact. Do not add test read. Must not modify global defaults, etc. We should state verify additions are incorporated but file not implementation diff. Since not edit, maybe after user adds them, implementation can proceed. We cannot inspect opencode.json due permission (we attempted, denied), so "genuine uncertainty" whether additions are already present? User says required additions. We shouldn't claim verified from source. Note that exact current content wasn't readable/verified due tool policy? Do we include? Could say manual prerequisite presumed not present, to be applied by user. The plan must not ask user for permissions? They state additions required. We can include.
+
+Exactly three implementation files. `opencode.json` manual perm is non-implementation config. No other files. Ensure no code changes to `src/onenote_identity.ts` or tests etc. The new test and module are creation. Server modification.
+
+Validation:
+`deno test --cached-only --no-prompt --no-lock tests/entrypoint_test.ts tests/identity_test.ts tests/extraction_test.ts` expected 10 passed 0 failed: 1+7+2.
+`git diff --check`
+review complete diff
+confirm no unauthorized files modified
+no test starts OneNote/COM/PowerShell/notebook content
+snapshot & 120m unchanged
+existing identity/entrypoint unchanged
+No commit, user decides.
+Also maybe type-check via test command automatically type checks. Fine.
+
+Need order: "one complete, ordered plan." We can structure with numbered sections 1-7 matching requested distinctions. Need perhaps begin with concise statement no implementation. The final answer should be detailed. Required final plan format says distinguish six categories. Could number 1 Facts, 2 Actions, 3 Test design, 4 permissions, 5 validation, 6 uncertainty. Within action maybe ordered phases. Need ensure "one complete, ordered plan" and all requirements. We can write moderate detail.
+
+Let's thoroughly reason all source facts to include:
+- current file has `import { onenoteResolveIdentity, onenoteValidIdentity }`.
+- `structuredExtraction` IIFE currently encloses extraction constants from ONENOTE through `adaptPageContent` and returns `{ adaptPageContent }`. Complete functions listed.
+- `auditPage` called internally from `extractPage` line 1225.
+- extraction snapshot is outside IIFE lines 1552 onward, lifetime 120m, activeExtraction etc.
+- server `extractOnenotePage` gets identity, content, calls structuredExtraction.adaptPageContent, then record prep and snapshot.
+- test entrypoint imports server only; identity tests count 7 (names). Existing extraction tests none.
+- test fixture adapter contract: response content array one text JSON, isError false.
+- `adaptPageContent` expects identity valid, envelope if content property, parse text; requires result with page id etc. It overlays page title. The proposed input passes.
+
+Potential subtlety: module migration should place `import` at top. If using exact bodies, currently inside IIFE function declarations in strict mode? Modules strict by default. IIFE wasn't `"use strict"`, but TS modules strict anyway? TS emitted JS modules are strict. Preserve bodies. Imports are hoisted. Removing IIFE may alter scope only (top-level module private), no behavior. Need not transform any `any` types. Move comments. Could use script extraction? Plan not implementation. Mention verbatim move of lines and keep private.
+
+Module boundary: `export { adaptPageContent };` at bottom. It is already `function adaptPageContent`. Export only. Could make export declaration instead, but that's change. Recommend add single export statement, avoids altering function declaration. No default export. Existing IIFE returns object; server import becomes named.
+
+Identity import: server should import only onenoteResolveIdentity. Check if server uses `onenoteValidIdentity` other than IIFE. Likely not. If it does, removing would break, but source indicates only within extraction. We can state verified it is only used there. This is source fact after grep? We didn't grep, but read entire file except bottom and saw only line 1154/1493 within. Could use grep tool? Not available except shell, shouldn't run commands. Reading enough. We can confidently say.
+
+No new module imports MCP/COM/etc. Import only identity. It can use built-ins (Map, WeakMap, Object, JSON). It does not need Deno API. Module import safety.
+
+XML constants and mappings moved exactly. Distribution uses `{namespaceUri}localName`. `T` maps semantic kind TextRun. Fixture count 8.
+
+Potential fixture root ID match: If use `<Page ... ID="${PAGE_ID}">`, audit rootIdentity "matched"; no extra element. Do we need assert rootIdentity? No. But specifying ID helps realistic. `Page` attribute `ID` no element. Could omit ID and rootIdentity provided-only still audit pass. Either works. Use ID.
+
+Need include synthetic page title maybe `name` attr? Real OneNote Page has name attribute. `pageTitle` supplied in result anyway. Could include `name="Synthetic Page"` attribute. No element. Not necessary. But valid synthetic XML. The extractor doesn't require name. Could include `ID` only. We might mention optional synthetic attributes don't affect counts. To avoid test brittle, just show exact XML.
+
+The eight-element tree in prompt says Page -> Title -> OE -> T and Page -> Outline -> OEChildren -> OE -> T. Need display exactly. XML whitespace formatting includes text nodes but no elements. Good.
+
+Test architecture: Use constants and helpers:
+- `PAGE_XML` string.
+- `identity()` returns object.
+- `pageContentResult` with PAGE_ID, title, schema, etc.
+- `envelope` with JSON.stringify.
+- `adapt()` calls adaptPageContent(envelope, identity()).
+- local walk helper collecting objects with `kind === "TextRun"` from `result.page.document` children; could recursively traverse `.children ?? []`. Need ensure includes document itself (document kind Document) then elements. collect.
+- assertion helpers.
+
+Test 1:
+```
+const adapted = adapt();
+assertEquals(adapted.state, "complete")
+assertEquals(adapted.audit.status, "pass")
+assertEquals(adapted.audit.sourceElementCount, 8)
+assertEquals(adapted.audit.representedElementCount, 8)
+const key = "{http://schemas.microsoft.com/office/onenote/2013/onenote}T";
+assertEquals(adapted.audit.sourceNameDistribution[key], 2)
+assertEquals(adapted.audit.representedNameDistribution, adapted.audit.sourceNameDistribution)
+const runs = textRuns(adapted.page)
+assertEquals(runs.map(r=>r.role), ["title","body"]) maybe order source.
+assertEquals(count(... role title),1)
+assertEquals(... body,1)
+```
+"Exactly two TextRun nodes are represented, with roles title and body." Use length 2 and counts. The distribution represented agreement includes all names, not just T. Good.
+
+Test 2:
+- adapted = adapt; maybe no need repeat state? Test should prevent undefined. Use helper.
+- audit nativeBodyTCount 1, extractedTextRunCount 1, page.nativeTextRuns length 1.
+- collect runs, filter roles.
+- titleRun = runs.find role title; bodyRun = runs.find role body. Assert non-null.
+- assert !nativeTextRuns.includes(titleRun), includes bodyRun.
+- page.paragraphs.length 1
+- paragraph = [0]; no paragraph runs includes title; paragraph.runs deep equals [bodyRun] maybe good.
+- p.orphan false; p.readableText "Body"; body.readableText "Body"; title readableText "Title"; nativeTextChars 4.
+- title run remains in tree (found with role title), even though excluded. Already.
+- "title TextRun excluded from paragraphs" check `paragraphs.some(p => p.runs.includes(titleRun)) === false`. Could assert every.
+
+Important: Test says adapter result audit "pass" and state complete in Test 1. Test 2 perhaps assert precondition adapted.state complete? Could be unnecessary but safe. Tests should fail clearly. Add assertions that adapter is complete and audit pass? Test 2 focusing behavior but if adapter fails, accessing page crashes. Better assert those preconditions. But requirement says exact assertions; adding extra is okay. We can list.
+
+Do we need assert title body semantics in test 1? yes.
+
+"No direct audit import or second exported API." Plan says test import line only `adaptPageContent`; audit via `adapted.audit`. No direct `auditPage`.
+
+No filesystem etc. Tests import only module, use built-ins. JSON string and strings, no I/O. No OneNote.
+
+Permission changes exact. Need show JSON blocks perhaps combine. Existing permissions add three allow entries, policies add three. No read test permission. Do not modify config. Is permission prerequisite part of implementation action? separate.
+
+Genuine uncertainty:
+- Need avoid inventing uncertainty if none. The source and requirements determine it. Possible uncertainty: current permission configuration not directly verified because reading opencode.json was denied; user must add entries. But not uncertainty in implementation. Also no need to speculate. Could say no unresolved design uncertainty; only expected manual validation result (10 tests) not yet observed because no commands/tests may be run in Plan mode. Is that genuine uncertainty? Yes. Also permission file current state not inspected. We should mention manual permission additions must exist before implementation. Maybe final section:
+  - None about behavior/scope; counts derived from fixture/mapping and existing contract.
+  - Not verified in this mode: actual pass count/diff outcomes; current opencode permission file beyond supplied description (not read because permission denied), so user applies additions.
+  - Existing snapshot behavior assumed preserved by not touching it and verified via diff review; not runtime tested.
+No need mention read denied maybe awkward. But "facts verified directly from source" we did read source except opencode. State what verified vs not.
+
+"Stop after presenting corrected plan. Do not implement, edit, run commands, run tests, or request Build-mode access." We must stop after plan. We already read but no commands. Fine. Don't say "switch to build" or ask. We can say execution starts only after user applies permissions, but not request mode. Maybe phrasing "This plan is for a later Build-mode implementation; no changes have been made now." That's okay? They said do not request Build-mode access. We can state not requesting. Probably no need.
+
+Let's ensure final not too overlong but comprehensive. Desired oververbosity 5. Could be 2000-3000 words. Requirements detailed. Let's draft.
+
+Section 1 Facts:
+- repo state exactly one server with IIFE and extraction snapshot outside.
+- list contents moved and private functions.
+- identity usage.
+- adapter contract and audit distribution source.
+- test baseline 1+7.
+Could mention no `tests/extraction_test.ts` yet? Likely. User says new. Facts.
+
+Section 2 Proposed actions ordered:
+1 manual permission prerequisite? The action plan ordering maybe permissions first, but Section 4 covers manual. In implementation actions refer prerequisite.
+2 Create new module from move.
+3 Rewire server.
+4 Preserve snapshots/guard.
+5 Create tests.
+6 validation.
+
+Need say do not modify `opencode.json`; user adds. Exactly 3 code files. No other modifications. `src/onenote_extraction.ts` new, test new. Server only modifications at import, removal, call.
+
+Should we say extraction module has no `import.meta` top-level side effects, no Deno.*. Yes.
+
+Potential source facts: The source IIFE exposes only adapt via returned object. New module equivalent. `auditPage` is called within extractPage and remains so. `sourceLedger` private. All functions moved even unused.
+
+Snapshot: `EXTRACTION_LIFETIME_MS`, max chunk etc. The requirement "preserve existing active extraction snapshot, expiry timer and clearing behavior, record serialization/chunking, snapshot creation/retrieval." Mention all explicitly. `activeExtraction`, `extractionExpiryTimer`, `clearExtraction`, `extractionRecords`, `extractOnenotePage` (identity, snapshot parts), `getExtractChunk`, constants. Do not alter `extractOnenotePage` except adapter call. Keep 120 mins. Keep hierarchy snapshot? Extraction only. Preserve import guard.
+
+Test details include fixture XML and identity exact. Should include identity object code? Plan can describe and show structure. User asks complete plan, fixture details critical. Let's include the identity shape and envelope exact. We can show XML and identity shape. It will be substantial but needed.
+
+Identity `pageTitle`: adapter input pageContentResult pageTitle "Synthetic Page"; identity also. Identity valid overlap. `native` etc.
+
+Distribution key display.
+
+Exact test command and counts.
+
+Permissions JSON.
+
+Uncertainty.
+
+Let's ensure "represented name distribution must agree with source" exact assertion. Yes.
+
+One nuanced issue: `sourceNameDistribution` keys include `{namespace}Page`, etc. If XML uses default namespace, localName T. Attribute xmlns not element. All elements ONENOTE. Distribution 8 names with T count 2. Good.
+
+The fixture has self-closing? No T elements with text, so `<T>Title</T>` has text. Fine. `Page` ID. Page root.
+
+Title/body TextRun semantic. `roleOf(ancestors)` for title T ancestors include Title, so title. Body T ancestors Outline/OEChildren/OE no Title => body. Good.
+
+Test collecting TextRun nodes: Since document tree includes only parsed nodes, all element nodes and text. Filter `.kind === "TextRun"`. There are two. `page.nativeTextRuns` only body. Paragraphs created from body. p.node is OE, runs body. orphan false.
+
+`nativeTextChars` audit sums body readableText lengths = 4. Good.
+
+The title TextRun excluded paragraphs assertion: There is only one paragraph and its `runs` only body. Good.
+
+"Both tests must import only adaptPageContent from new module." State top-level import exactly one. Test helpers local. It may import `assertEquals` from std if not new module? To be safest no external imports. Use local `assert` helpers. Deno.test global. That's ideal. In plan mention no import from `onenote_identity.ts` either; identity is literal object. So only one import in test file.
+
+"Use synthetic XML and identity only. No notebook data..." State.
+
+"Preserve function bodies behavior no remove helpers unused." Action explicitly.
+
+"Update existing identity import in server as necessary." State becomes `import { onenoteResolveIdentity } from "./onenote_identity.ts";`. Note no circular imports. New module imports valid only.
+
+"After move remove old IIFE" yes.
+
+"Only export adaptPageContent" no re-exports. Use named export at bottom.
+
+"auditPage private not export for testing, no second API." yes.
+
+"Adapter state complete/audit pass" yes.
+
+OpenCode config manual:
+- Add permissions entries exactly.
+- Add policies entries.
+- no read test because read tests covered.
+- do not edit config in implementation.
+- no change to global deny etc.
+
+Validation:
+- no commit.
+- diff review.
+
+Remaining uncertainty:
+- Actual 10 pass not run yet.
+- opencode current contents unverified in this turn; plan relies on described arrays. Should we say we tried read and denied? Not needed. But fact verified? The permission section is directly from user requirements, not source. Distinguish.
+- No semantic uncertainty on counts.
+
+Need maybe mention "manual permission additions are a precondition before creating/editing new paths, otherwise tool policy will reject those operations." They want prerequisite. Good.
+
+Should we include "read rule for new module required because read uses it?" User says exact 3 permission entries: read module, edit module, edit test. Yes include. Not read test. Policies read module, edit module, edit test.
+
+Let's make final polished.
+
+Potential concern: Plan asks not "request Build-mode access." We can simply not discuss switching. We can say "No implementation has been performed." Fine.
+
+Let's formulate final with header and numbered categories. Use checkboxes maybe plan style. Markdown. No claims of actual pass. Use "will".
+
+Need ensure one complete, ordered plan not amendment list. Write integrated.
+
+Let's draft in detail:
+
+# Corrected Increment 3 plan
+
+"Scope: exactly ..." upfront.
+
+## 1. Facts verified directly from source
+List 6 bullets:
+- server import and IIFE location/content.
+- call pathway and extractOnenotePage responsibilities.
+- snapshot outside.
+- test counts.
+
+Include "The IIFE's returned object has single property, so module export is one-for-one." Good.
+
+## 2. Proposed implementation actions (ordered)
+1 permission precondition separate? maybe "After prerequisites in §4..."
+2 new module.
+3 server.
+4 tests.
+No snapshot modifications.
+
+Could merge test design separate §3.
+
+## 3 Test design and exact assertions
+Fixture, identity, input envelope, test 1, test 2, import restrictions.
+
+XML code block. Identity maybe code block. Keep exact constants. Use IDs from identity test. "These are synthetic and valid."
+
+Define audit key const.
+
+Adapter helper wraps content. Ensure title identity. page content result uses exact object. Include.
+
+For test 1 list assertions. For test 2 list.
+
+Tests must not invoke etc.
+
+## 4 permissions
+Manual by user. exact JSON arrays. State constraints.
+
+## 5 validation
+commands and criteria.
+Test count 10. diff.
+No commit.
+
+## 6 uncertainty
+short.
+
+One question: "Facts verified directly from source" includes source test count 1+7. We saw identity file has tests count? Let's count Deno.test in identity test: at lines 204,223,316,340,394,413,501 = 7. yes. entry 1. Good.
+
+"Exact current snapshot lifetime 120 minutes" verified. Good.
+
+What about `EXTRACTION_LIFETIME_MS` exact expression is source. Great.
+
+Do we mention tests may use local assertion helper because only import adapt? Yes.
+
+"Source name distributions agree" deep equality may depend object key insertion order if using JSON stringify; test helper can compare records independent or assert both key values for all. Deep equality of object keys should be order-sensitive in custom deepEqual? Existing deepEqual checks key order! Distribution source and represented are generated same traversal order, so same. But to avoid key ordering false failures, compare sorted entries or direct object equality with local same function. Asserting deep equality of object normally key order irrelevant conceptually. Node `assert.deepStrictEqual` ignores key order. Custom helper should sort. Plan can say compare every expected key/count so distribution agree. Simpler: assert both distributions have identical sorted `[name,count]` entries. This is robust. Include.
+
+Need not assert exact whole distribution (8 keys) but can. Not required. Deep agreement plus T count.
+
+Test 1 roles exactly title/body. Since roles in tree source order. Assert counts each 1 and length 2; no need order but can.
+
+Test 2 title remains represented. Good.
+
+Potential issue test result page.document is public adapter result; yes return includes page. Tests access. No private audit. Fine.
+
+"Audit information through adapter result" use `adapted.audit`. Good.
+
+Let's think if changing server import and removal could accidentally remove helper used by snapshot code. The IIFE local functions only not outside, so no. Snapshot uses page object only. `extractionRecords` outside. Fine.
+
+Preserve import.main guard. New module no side effects. Server imports new module at top. Since new module only declarations and constants, importing won't start MCP. Entrypoint test remains pass.
+
+"Existing identity tests unchanged" do not touch.
+
+"Don't create a commit." validation user decision.
+
+Let's now answer.
+
+# Corrected Increment 3 plan
+
+## Scope
+
+The implementation changes exactly three files:
+
+1. Modify `src/onenote_com_server.ts`.
+2. Create `src/onenote_extraction.ts`.
+3. Create `tests/extraction_test.ts`.
+
+`opencode.json` requires manual permission additions by the user, described below. It is not an implementation file and must not be edited by the implementation.
+
+No other source, test, configuration, or documentation file is to be created or modified.
+
+## 1. Facts verified directly from the source
+
+- `src/onenote_com_server.ts` currently imports both `onenoteResolveIdentity` and `onenoteValidIdentity` from `src/onenote_identity.ts`.
+- The extraction implementation is contained in the `structuredExtraction` IIFE. It includes the XML namespace constants, `KINDS`, parsing and decoding helpers, traversal and rendering helpers, role/ownership helpers, `extractPage`, `sourceLedger`, `auditPage`, and `adaptPageContent`.
+- `extractPage` calls `auditPage`, and the IIFE’s return object exposes only `adaptPageContent`.
+- The current snapshot implementation is outside the IIFE. It preserves page trees in memory with `EXTRACTION_LIFETIME_MS = 120 * 60 * 1000`, an active extraction snapshot, an expiry timer, record serialization and fragmentation, and chunk retrieval.
+- `extractOnenotePage` remains in the server and currently calls `structuredExtraction.adaptPageContent(result, identity)` after resolving identity and retrieving page content.
+- The existing test suite contains one entrypoint import smoke test and seven identity tests. The new file will add two tests, producing the expected total of 10.
+- The audit distribution function keys counts by expanded XML name using `"{" + n.namespaceUri + "}" + n.localName`. Mapping `T` to semantic kind `TextRun` does not change that name.
+- `adaptPageContent` accepts the production MCP response envelope, parses its single text item as JSON, validates the identity and page-content result, extracts the page, and returns audit information as part of a complete adapter result.
+
+## 2. Proposed implementation actions
+
+### 2.1 Create `src/onenote_extraction.ts`
+
+Move the complete contents of the `structuredExtraction` IIFE into the new module without changing function bodies or behavior.
+
+The moved code must include:
+
+- All XML namespace and parsing constants and mappings.
+- XML decoding, tag parsing, and namespace resolution helpers.
+- Tree traversal, fragment rendering, ownership, role, and source-reference helpers.
+- `extractPage`, `sourceLedger`, and `auditPage`.
+- `adaptPageContent`.
+- Every supporting declaration and comment inside the IIFE, including helpers that may appear unused.
+
+Add only this module import:
+
+```ts
+import { onenoteValidIdentity } from "./onenote_identity.ts";
+```
+
+Export only `adaptPageContent`, using one named export. Do not export `auditPage`, `extractPage`, `sourceLedger`, or any supporting symbol. Do not add a default export or a testing-only API.
+
+Keep `auditPage` private and keep its call inside `extractPage`.
+
+The new module must not import or reference the MCP server, COM, PowerShell, snapshots, filesystem, network, environment, or subprocess facilities. Its top level must remain declaration-only so importing it has no operational side effects.
+
+### 2.2 Update `src/onenote_com_server.ts`
+
+- Change the identity import to retain only:
+
+```ts
+import { onenoteResolveIdentity } from "./onenote_identity.ts";
+```
+
+- Add the named import:
+
+```ts
+import { adaptPageContent } from "./onenote_extraction.ts";
+```
+
+- Remove the complete `structuredExtraction` IIFE, including its wrapper and return object, after all of its contents have been moved.
+- Replace the server call with:
+
+```ts
+const adapted = adaptPageContent(result, identity);
+```
+
+- Leave `extractOnenotePage` responsible for identity resolution, page-content retrieval, adaptation, extraction-record preparation, snapshot management, and response construction.
+- Do not otherwise alter the extraction snapshot implementation. In particular, preserve:
+  - `EXTRACTION_LIFETIME_MS = 120 * 60 * 1000`.
+  - `activeExtraction`.
+  - `extractionExpiryTimer` and `clearExtraction`.
+  - Expiry and replacement behavior.
+  - `extractionRecords` and record chunking/fragmentation.
+  - Snapshot creation in `extractOnenotePage`.
+  - Snapshot retrieval in `getExtractChunk`.
+- Preserve the `import.meta.main` guard and import-safe behavior of the server module.
+- Do not change hierarchy snapshots, identity logic, tool definitions, or unrelated server code.
+
+### 2.3 Create `tests/extraction_test.ts`
+
+Create two adapter-level tests using only synthetic data and the public adapter API. Their design is specified in section 3.
+
+## 3. Test design and exact assertions
+
+### 3.1 Imports and fixtures
+
+The test file must import only `adaptPageContent` from the new module:
+
+```ts
+import { adaptPageContent } from "../src/onenote_extraction.ts";
+```
+
+Use local assertion and tree-traversal helpers. Do not import `auditPage`, do not import the server, and do not import identity helpers. Obtain all audit data through `adapted.audit`.
+
+Use synthetic IDs matching the identity-test format, including distinct notebook, section, and page IDs. Construct a valid synthetic notebook identity with:
+
+- `containerType: "Notebook"`.
+- `isUnfiled: false`.
+- Synthetic `pageId`, `sectionId`, and `sectionName`.
+- Synthetic `notebookId` and `notebookName`.
+- A valid two-entry ancestry chain from the section to the notebook:
+
+```ts
+const identity = {
+    pageId: PAGE_ID,
+    pageTitle: "Synthetic Page",
+    sectionId: SECTION_ID,
+    sectionName: "Synthetic Section",
+    notebookId: NOTEBOOK_ID,
+    notebookName: "Synthetic Notebook",
+    containerType: "Notebook",
+    isUnfiled: false,
+    ancestry: [
+        {
+            type: "Section",
+            id: SECTION_ID,
+            name: "Synthetic Section",
+            parentType: "Notebook",
+            parentId: NOTEBOOK_ID,
+            notebookId: NOTEBOOK_ID,
+        },
+        {
+            type: "Notebook",
+            id: NOTEBOOK_ID,
+            name: "Synthetic Notebook",
+            parentType: "Root",
+            parentId: null,
+            notebookId: NOTEBOOK_ID,
+        },
+    ],
+};
+```
+
+Use this eight-element XML fixture:
+
+```xml
+<Page xmlns="http://schemas.microsoft.com/office/onenote/2013/onenote" ID="{synthetic-page-id}">
+  <Title>
+    <OE>
+      <T>Title</T>
+    </OE>
+  </Title>
+  <Outline>
+    <OEChildren>
+      <OE>
+        <T>Body</T>
+      </OE>
+    </OEChildren>
+  </Outline>
+</Page>
+```
+
+The page ID in the XML must be the synthetic `PAGE_ID`. The eight element nodes are:
+
+1. `Page`
+2. `Title`
+3. `OE` under `Title`
+4. `T` under that `OE`
+5. `Outline`
+6. `OEChildren`
+7. `OE` under `Outline`
+8. `T` under that `OE`
+
+Both `T` elements are XML local name `T`; `KINDS` maps them to semantic kind `TextRun`. No additional element exists for the semantic mapping.
+
+Construct the successful page-content result exactly as the adapter contract requires:
+
+```ts
+const pageContentResult = {
+    success: true,
+    pageId: PAGE_ID,
+    pageTitle: "Synthetic Page",
+    xmlSchema: "xs2013",
+    pageInfo: "piBasic",
+    rawXmlIncluded: true,
+    xmlLengthChars: PAGE_XML.length,
+    rawXml: PAGE_XML,
+};
+```
+
+Wrap it in the production MCP response envelope:
+
+```ts
+const input = {
+    content: [
+        {
+            type: "text",
+            text: JSON.stringify(pageContentResult),
+        },
+    ],
+    isError: false,
+};
+```
+
+Call `adaptPageContent(input, identity)`. The fixtures contain only synthetic strings and objects. No test may start OneNote, invoke COM, launch PowerShell, or access notebook content.
+
+### 3.2 Test 1 — Structure, element counts, and audit
+
+Through the adapter result, assert:
+
+- `adapted.state === "complete"`.
+- `adapted.audit.status === "pass"`.
+- `adapted.audit.sourceElementCount === 8`.
+- `adapted.audit.representedElementCount === 8`.
+- The source distribution contains exactly two entries under:
+
+```ts
+const TEXT_RUN_NAME =
+    "{http://schemas.microsoft.com/office/onenote/2013/onenote}T";
+```
+
+```ts
+adapted.audit.sourceNameDistribution[TEXT_RUN_NAME] === 2
+```
+
+- The represented distribution contains the same count for that key.
+- The represented and source name distributions agree completely, including all expanded names. Compare equivalent sorted name/count pairs so assertion behavior does not depend on object key insertion order.
+- Traverse the represented page tree and collect nodes whose semantic `kind` is `"TextRun"`.
+- Exactly two such nodes exist.
+- One has role `"title"` and one has role `"body"`; each role occurs exactly once.
+
+The title TextRun must not be removed or reclassified to make any count pass.
+
+### 3.3 Test 2 — Native text and paragraph behavior
+
+Through the same adapter API, assert:
+
+```ts
+adapted.audit.nativeBodyTCount === 1
+adapted.audit.extractedTextRunCount === 1
+adapted.page.nativeTextRuns.length === 1
+```
+
+Also assert:
+
+- The represented tree contains both the title TextRun and the body TextRun.
+- The title TextRun is not present in `adapted.page.nativeTextRuns`.
+- The body TextRun is the sole entry in `adapted.page.nativeTextRuns`.
+- The title TextRun is not present in any paragraph’s `runs`.
+- Exactly one paragraph exists.
+- That paragraph’s `orphan` value is `false`.
+- That paragraph’s `readableText` is `"Body"`.
+- That paragraph’s only run is the body TextRun.
+- The body TextRun’s `readableText` is `"Body"`.
+- `adapted.audit.nativeTextChars === 4`.
+- The title TextRun remains represented in the extracted tree, with role `"title"` and readable text `"Title"`, despite being excluded from native body runs and paragraphs.
+
+Keep `auditPage` private. Do not add an audit import, a test-through-export, or a second exported API.
+
+## 4. Manual permission prerequisites
+
+Before implementation touches the new paths, the user must manually add these entries to the existing `permissions` array in `opencode.json`:
+
+```json
+{
+  "effect": "allow",
+  "action": "read",
+  "resource": "src/onenote_extraction.ts"
+},
+{
+  "effect": "allow",
+  "action": "edit",
+  "resource": "src/onenote_extraction.ts"
+},
+{
+  "effect": "allow",
+  "action": "edit",
+  "resource": "tests/extraction_test.ts"
+}
+```
+
+The user must add these corresponding entries to the existing `policies` array:
+
+```json
+{
+  "effect": "allow",
+  "action": "tool.use",
+  "resource": "read:src/onenote_extraction.ts"
+},
+{
+  "effect": "allow",
+  "action": "tool.use",
+  "resource": "edit:src/onenote_extraction.ts"
+},
+{
+  "effect": "allow",
+  "action": "tool.use",
+  "resource": "edit:tests/extraction_test.ts"
+}
+```
+
+These are manual prerequisite additions. The implementation must not edit `opencode.json`.
+
+The additions must not alter:
+
+- The global default-deny permission.
+- The global `tool.use` deny policy.
+- `external_directory` denial.
+- Existing permissions or policies.
+- Existing shell approval behavior.
+
+No read rule is required for `tests/extraction_test.ts`; the existing `read:tests/**` covers it. No broad or wildcard permissions are to be added.
+
+## 5. Validation and acceptance criteria
+
+After implementation, the user will run validation manually:
+
+```powershell
+deno test --cached-only --no-prompt --no-lock tests/entrypoint_test.ts tests/identity_test.ts tests/extraction_test.ts
+```
+
+Acceptance requires:
+
+- **10 passed, 0 failed**:
+  - 1 entrypoint import smoke test.
+  - 7 existing identity tests.
+  - 2 new extraction tests.
+- `git diff --check` succeeds.
+- The complete diff is reviewed.
+- Only the three authorized implementation files are created or modified, excluding the user’s manual `opencode.json` permission changes.
+- No test starts OneNote, invokes COM, launches PowerShell, or accesses notebook content.
+- Extraction snapshot behavior is unchanged, including the 120-minute lifetime, timer/clearing behavior, record serialization and chunking, and snapshot creation and retrieval.
+- Existing identity tests and entrypoint import behavior are unchanged.
+- No commit is created. The user will decide whether to commit after review.
+
+## 6. Remaining genuine uncertainty
+
+There is no unresolved design uncertainty about the extraction move, export boundary, fixture structure, counts, or test expectations.
+
+Not yet observed are the actual validation results and final diff, because implementation and test execution are outside Plan mode. The current contents of `opencode.json` were not relied upon as verified source data; the listed permission additions are a manual prerequisite based on the described configuration.
